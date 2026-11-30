@@ -563,15 +563,16 @@ class BenchSetup(Base):
 			)
 
 		for app, app_path in zip(apps, app_paths):
+			app_env = env if app == "frappe" else None
 			log(f"\nInstalling python dependencies for {app}", level=3, no_log=True)
 			if use_uv():
 				upgrade_package = get_app_name(self.bench.name, app)
 				self.run(
 					f"uv pip install {quiet_flag} --upgrade-package {upgrade_package} -e {app_path} --python {self.bench.python}",
-					env=env,
+					env=app_env,
 				)
 			else:
-				self.run(f"{self.bench.python} -m pip install {quiet_flag} --upgrade -e {app_path}", env=env)
+				self.run(f"{self.bench.python} -m pip install {quiet_flag} --upgrade -e {app_path}", env=app_env)
 
 	def node(self, apps=None):
 		"""Install and upgrade Node dependencies for specified / all apps on given Bench"""
