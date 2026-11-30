@@ -749,6 +749,7 @@ def get_app(
 			bench_path=bench_path,
 			skip_assets=skip_assets,
 			verbose=verbose,
+			overwrite=overwrite,
 		)
 		return
 
@@ -795,6 +796,7 @@ def install_resolved_deps(
 	bench_path=".",
 	skip_assets=False,
 	verbose=False,
+	overwrite=False,
 ):
 	from bench.utils.app import check_existing_dir
 
@@ -849,7 +851,7 @@ def install_resolved_deps(
 				fg="green" if is_compatible else "red",
 			)
 			app.update_app_state()
-			if click.confirm(
+			if overwrite or click.confirm(
 				f"Do you wish to clone and install the already installed {prefix}ompatible app"
 			):
 				click.secho(f"Removing installed app {app.name}", fg="yellow")

@@ -134,7 +134,12 @@ def drop(path):
 @click.argument("name", nargs=-1)  # Dummy argument for backward compatibility
 @click.argument("git-url")
 @click.option("--branch", default=None, help="branch to checkout")
-@click.option("--overwrite", is_flag=True, default=False)
+@click.option(
+	"--overwrite",
+	is_flag=True,
+	default=False,
+	help="Overwrite and reinstall apps that already exist, without a prompt",
+)
 @click.option("--skip-assets", is_flag=True, default=False, help="Do not build assets")
 @click.option(
 	"--soft-link",

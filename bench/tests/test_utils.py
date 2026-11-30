@@ -104,3 +104,24 @@ class TestUtils(unittest.TestCase):
 		self.assertEqual(
 			(app.use_ssh, app.org, app.repo, app.app_name), (True, "frappe", "frappe", "frappe")
 		)
+
+	def test_resolve_deps_overwrite_skips_prompt(self):
+		from unittest.mock import MagicMock, patch
+
+		from bench.app import install_resolved_deps
+
+		app = MagicMock(tag="v1")
+		fake_bench = MagicMock()
+		fake_bench.apps.states = {"my_app": {"resolution": {"branch": "v1"}}}
+
+		with (
+			patch(
+				"bench.utils.app.check_existing_dir", return_value=(True, "apps/my_app")
+			),
+			patch("bench.app.click.confirm", side_effect=AssertionError("prompted")),
+			patch("bench.app.shutil.rmtree") as rmtree,
+		):
+			install_resolved_deps(fake_bench, {"my_app": app}, overwrite=True)
+
+		rmtree.assert_called_once_with("apps/my_app")
+		app.install_resolved_apps.assert_called_once()
