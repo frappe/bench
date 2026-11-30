@@ -45,6 +45,11 @@ import click
 	default=False,
 	help="Enable developer mode and install development dependencies.",
 )
+@click.option(
+	"--rollback/--no-rollback",
+	default=None,
+	help="Remove the bench directory if initialization fails. Asks if not set.",
+)
 def init(
 	path,
 	apps_path,
@@ -61,6 +66,7 @@ def init(
 	python="python3",
 	install_app=None,
 	dev=False,
+	rollback=None,
 ):
 	import os
 
@@ -102,10 +108,15 @@ def init(
 		print(get_traceback())
 
 		log(f"There was a problem while creating {path}", level=2)
-		if click.confirm("Do you want to rollback these changes?", abort=True):
-			log(f'Rolling back Bench "{path}"')
-			if os.path.exists(path):
-				shutil.rmtree(path)
+		if rollback is None:
+			rollback = click.confirm("Do you want to rollback these changes?")
+
+		if not rollback:
+			raise click.Abort()
+
+		log(f'Rolling back Bench "{path}"')
+		if os.path.exists(path):
+			shutil.rmtree(path)
 
 
 @click.command("drop")
