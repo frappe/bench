@@ -44,28 +44,37 @@ def restart(web, supervisor, systemd):
 @click.command("set-nginx-port", help="Set NGINX port for site")
 @click.argument("site")
 @click.argument("port", type=int)
-def set_nginx_port(site, port):
+@click.option(
+	"--yes", help="Yes to regeneration of nginx config file", is_flag=True, default=False
+)
+def set_nginx_port(site, port, yes=False):
 	from bench.config.site_config import set_nginx_port
 
-	set_nginx_port(site, port)
+	set_nginx_port(site, port, yes=yes)
 
 
 @click.command("set-ssl-certificate", help="Set SSL certificate path for site")
 @click.argument("site")
 @click.argument("ssl-certificate-path")
-def set_ssl_certificate(site, ssl_certificate_path):
+@click.option(
+	"--yes", help="Yes to regeneration of nginx config file", is_flag=True, default=False
+)
+def set_ssl_certificate(site, ssl_certificate_path, yes=False):
 	from bench.config.site_config import set_ssl_certificate
 
-	set_ssl_certificate(site, ssl_certificate_path)
+	set_ssl_certificate(site, ssl_certificate_path, yes=yes)
 
 
 @click.command("set-ssl-key", help="Set SSL certificate private key path for site")
 @click.argument("site")
 @click.argument("ssl-certificate-key-path")
-def set_ssl_certificate_key(site, ssl_certificate_key_path):
+@click.option(
+	"--yes", help="Yes to regeneration of nginx config file", is_flag=True, default=False
+)
+def set_ssl_certificate_key(site, ssl_certificate_key_path, yes=False):
 	from bench.config.site_config import set_ssl_certificate_key
 
-	set_ssl_certificate_key(site, ssl_certificate_key_path)
+	set_ssl_certificate_key(site, ssl_certificate_key_path, yes=yes)
 
 
 @click.command("set-url-root", help="Set URL root for site")
