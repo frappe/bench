@@ -511,7 +511,6 @@ class BenchSetup(Base):
 	def python(self, apps=None):
 		"""Install and upgrade Python dependencies for specified / all installed apps on given Bench"""
 		import bench.cli
-		from bench.utils.app import get_current_frappe_version
 
 		apps = apps or self.bench.apps
 
@@ -522,16 +521,7 @@ class BenchSetup(Base):
 		if not apps:
 			return
 
-		env = None
-		if "frappe" in apps:
-			# macOS needs a custom PKG_CONFIG_DIR for frappe v16+
-			if get_current_frappe_version(self.bench.name) >= 16:
-				check_pkg_config()
-			if sys.platform == "darwin":
-				env = {
-					"PKG_CONFIG_PATH": get_mariadb_pkgconfig_path(),
-				}
-
+		env = self._frappe_build_env() if "frappe" in apps else None
 		app_paths = [os.path.join(self.bench.name, "apps", app) for app in apps]
 
 		if use_uv():
@@ -573,6 +563,15 @@ class BenchSetup(Base):
 				)
 			else:
 				self.run(f"{self.bench.python} -m pip install {quiet_flag} --upgrade -e {app_path}", env=app_env)
+
+	def _frappe_build_env(self):
+		from bench.utils.app import get_current_frappe_version
+
+		if get_current_frappe_version(self.bench.name) >= 16:
+			check_pkg_config()
+		if sys.platform == "darwin":
+			return {"PKG_CONFIG_PATH": get_mariadb_pkgconfig_path()}
+		return None
 
 	def node(self, apps=None):
 		"""Install and upgrade Node dependencies for specified / all apps on given Bench"""
