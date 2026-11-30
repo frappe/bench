@@ -211,10 +211,13 @@ def setup_wildcard_ssl(domain, email, exclude_base_domain, custom_server):
 
 
 @click.command("procfile", help="Generate Procfile for bench start")
-def setup_procfile():
+@click.option(
+	"--yes", help="Yes to regeneration of Procfile", is_flag=True, default=False
+)
+def setup_procfile(yes=False):
 	from bench.config.procfile import setup_procfile
 
-	setup_procfile(".")
+	setup_procfile(".", yes=yes)
 
 
 @click.command(
