@@ -127,13 +127,14 @@ def get_certbot_path():
 		)
 
 
-def renew_certs():
+def renew_certs(yes=False):
 	# Needs to be run with sudo
-	click.confirm(
-		"Running this will stop the nginx service temporarily causing your sites to go offline\n"
-		"Do you want to continue?",
-		abort=True,
-	)
+	if not yes:
+		click.confirm(
+			"Running this will stop the nginx service temporarily causing your sites to go offline\n"
+			"Do you want to continue?",
+			abort=True,
+		)
 
 	setup_crontab()
 
