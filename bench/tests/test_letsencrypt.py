@@ -146,6 +146,28 @@ class TestLetsEncryptConfig(unittest.TestCase):
 		)
 		mock_exec.assert_called_with(expected_cmd)
 
+	@patch("bench.config.lets_encrypt.service")
+	@patch("bench.config.lets_encrypt.make_nginx_conf")
+	@patch("bench.config.lets_encrypt.update_site_config")
+	@patch("bench.config.lets_encrypt.get_certbot_path")
+	@patch("bench.config.lets_encrypt.exec_cmd")
+	def test_non_interactive_overwrites_nginx_conf(
+		self,
+		mock_exec,
+		mock_get_certbot_path,
+		mock_update_site_config,
+		mock_make_nginx_conf,
+		mock_service,
+	):
+		mock_get_certbot_path.return_value = "/usr/bin/certbot"
+
+		lets_encrypt.run_certbot_and_setup_ssl("site1.local", None, ".", interactive=False)
+
+		mock_exec.assert_called_with(
+			"/usr/bin/certbot -n --config /etc/letsencrypt/configs/site1.local.cfg certonly"
+		)
+		mock_make_nginx_conf.assert_called_with(".", yes=True)
+
 
 if __name__ == "__main__":
 	unittest.main()
