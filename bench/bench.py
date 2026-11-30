@@ -519,6 +519,9 @@ class BenchSetup(Base):
 
 		self.pip()
 
+		if not apps:
+			return
+
 		env = None
 		if "frappe" in apps:
 			# macOS needs a custom PKG_CONFIG_DIR for frappe v16+

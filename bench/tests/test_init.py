@@ -3,6 +3,8 @@ import json
 import os
 import subprocess
 import unittest
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 # imports - third paty imports
 import git
@@ -21,6 +23,16 @@ TEST_FRAPPE_APP = "frappe_docs"
 
 
 class TestBenchInit(TestBenchBase):
+	@patch("bench.bench.use_uv", return_value=True)
+	def test_python_requirements_without_apps(self, _use_uv):
+		with TemporaryDirectory() as bench_dir:
+			setup = Bench(bench_dir).setup
+			with patch.object(setup, "pip") as pip, patch.object(setup, "run") as run:
+				setup.python()
+
+		pip.assert_called_once_with()
+		run.assert_not_called()
+
 	def test_utils(self):
 		self.assertEqual(subprocess.call("bench"), 0)
 
