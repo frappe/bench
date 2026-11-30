@@ -137,10 +137,13 @@ def download_translations():
 @click.command(
 	"renew-lets-encrypt", help="Sets Up latest cron and Renew Let's Encrypt certificate"
 )
-def renew_lets_encrypt():
+@click.option(
+	"--yes", help="Yes to stopping nginx during renewal", is_flag=True, default=False
+)
+def renew_lets_encrypt(yes=False):
 	from bench.config.lets_encrypt import renew_certs
 
-	renew_certs()
+	renew_certs(yes=yes)
 
 
 @click.command("backup-all-sites", help="Backup all sites in current bench")
