@@ -960,10 +960,9 @@ def install_app(
 		)
 
 	if not using_cached and os.path.exists(os.path.join(app_path, "package.json")):
-		yarn_install = "yarn install --check-files"
-		if verbose:
-			yarn_install += " --verbose"
-		bench.run(yarn_install, cwd=app_path)
+		from bench.utils.bench import get_node_install_command
+
+		bench.run(get_node_install_command(app_path, verbose), cwd=app_path)
 
 	bench.apps.sync(app_name=app, required=resolution, branch=tag, app_dir=app_path)
 

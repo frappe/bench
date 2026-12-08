@@ -133,6 +133,18 @@ def _generate_dev_deps_pattern(pyproject_path):
 	return requirements_pattern
 
 
+def get_node_install_command(app_path: str, verbose: bool = False) -> str:
+	"""Install with pnpm for apps that ship a pnpm lockfile, else with yarn."""
+	if os.path.exists(os.path.join(app_path, "pnpm-lock.yaml")):
+		if not which("pnpm"):
+			app = os.path.basename(app_path)
+			raise ValidationError(f"{app} needs pnpm. Install it with `npm install -g pnpm` and try again.")
+
+		return "pnpm install --frozen-lockfile --config.confirm-modules-purge=false"
+
+	return "yarn install --check-files --verbose" if verbose else "yarn install --check-files"
+
+
 def update_yarn_packages(bench_path=".", apps=None, verbose=None):
 	import bench.cli as bench_cli
 	from bench.bench import Bench
@@ -152,10 +164,7 @@ def update_yarn_packages(bench_path=".", apps=None, verbose=None):
 		app_path = os.path.join(apps_dir, app)
 		if os.path.exists(os.path.join(app_path, "package.json")):
 			click.secho(f"\nInstalling node dependencies for {app}", fg="yellow")
-			yarn_install = "yarn install --check-files"
-			if verbose:
-				yarn_install += " --verbose"
-			bench.run(yarn_install, cwd=app_path)
+			bench.run(get_node_install_command(app_path, verbose), cwd=app_path)
 
 
 def update_npm_packages(bench_path=".", apps=None, verbose=None):
