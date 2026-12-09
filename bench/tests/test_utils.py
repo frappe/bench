@@ -142,6 +142,10 @@ class TestUtils(unittest.TestCase):
 					get_node_install_command(app_path),
 					"pnpm install --frozen-lockfile --config.confirm-modules-purge=false",
 				)
+				self.assertEqual(
+					get_node_install_command(app_path, verbose=True),
+					"pnpm install --frozen-lockfile --config.confirm-modules-purge=false --loglevel debug",
+				)
 
 			with (
 				patch("bench.utils.bench.which", return_value=None),

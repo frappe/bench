@@ -138,11 +138,19 @@ def get_node_install_command(app_path: str, verbose: bool = False) -> str:
 	if os.path.exists(os.path.join(app_path, "pnpm-lock.yaml")):
 		if not which("pnpm"):
 			app = os.path.basename(app_path)
-			raise ValidationError(f"{app} needs pnpm. Install it with `npm install -g pnpm` and try again.")
+			raise ValidationError(
+				f"{app} needs pnpm. Install it with `npm install -g pnpm` and try again."
+			)
 
-		return "pnpm install --frozen-lockfile --config.confirm-modules-purge=false"
+		command = "pnpm install --frozen-lockfile --config.confirm-modules-purge=false"
+		if verbose:
+			command += " --loglevel debug"
 
-	return "yarn install --check-files --verbose" if verbose else "yarn install --check-files"
+		return command
+
+	return (
+		"yarn install --check-files --verbose" if verbose else "yarn install --check-files"
+	)
 
 
 def update_yarn_packages(bench_path=".", apps=None, verbose=None):

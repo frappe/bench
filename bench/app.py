@@ -37,7 +37,11 @@ from bench.utils import (
 	get_file_md5,
 	use_uv,
 )
-from bench.utils.bench import build_assets, install_python_dev_dependencies
+from bench.utils.bench import (
+	build_assets,
+	get_node_install_command,
+	install_python_dev_dependencies,
+)
 from bench.utils.render import step
 
 if typing.TYPE_CHECKING:
@@ -960,8 +964,6 @@ def install_app(
 		)
 
 	if not using_cached and os.path.exists(os.path.join(app_path, "package.json")):
-		from bench.utils.bench import get_node_install_command
-
 		bench.run(get_node_install_command(app_path, verbose), cwd=app_path)
 
 	bench.apps.sync(app_name=app, required=resolution, branch=tag, app_dir=app_path)
