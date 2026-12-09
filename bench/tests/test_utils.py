@@ -125,3 +125,26 @@ class TestUtils(unittest.TestCase):
 
 		rmtree.assert_called_once_with("apps/my_app")
 		app.install_resolved_apps.assert_called_once()
+
+	def test_node_install_command(self):
+		from tempfile import TemporaryDirectory
+		from unittest.mock import patch
+
+		from bench.exceptions import ValidationError
+		from bench.utils.bench import get_node_install_command
+
+		with TemporaryDirectory() as app_path:
+			self.assertEqual(get_node_install_command(app_path), "yarn install --check-files")
+
+			open(os.path.join(app_path, "pnpm-lock.yaml"), "w").close()
+			with patch("bench.utils.bench.which", return_value="/usr/bin/pnpm"):
+				self.assertEqual(
+					get_node_install_command(app_path),
+					"pnpm install --frozen-lockfile --config.confirm-modules-purge=false",
+				)
+
+			with (
+				patch("bench.utils.bench.which", return_value=None),
+				self.assertRaisesRegex(ValidationError, "needs pnpm"),
+			):
+				get_node_install_command(app_path)
