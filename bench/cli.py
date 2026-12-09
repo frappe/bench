@@ -24,6 +24,7 @@ from bench.utils import (
 	is_dist_editable,
 	is_root,
 	log,
+	redact_secrets,
 	setup_logging,
 	get_cmd_from_sysargv,
 )
@@ -67,7 +68,8 @@ def cli():
 	global from_command_line, bench_config, is_envvar_warn_set, verbose
 
 	from_command_line = True
-	command = " ".join(sys.argv)
+	# only for logging: secrets passed as arguments must not end up in bench.log
+	command = " ".join(redact_secrets(sys.argv))
 	argv = set(sys.argv)
 	is_envvar_warn_set = not (os.environ.get("BENCH_DEVELOPER") or os.environ.get("CI"))
 	is_cli_command = len(sys.argv) > 1 and not argv.intersection({"src", "--version"})
