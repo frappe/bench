@@ -54,6 +54,7 @@ def generate_supervisor_config(bench_path, user=None, yes=False, skip_redis=Fals
 			"redis_queue_config": os.path.join(bench_dir, "config", "redis_queue.conf"),
 			"webserver_port": config.get("webserver_port", 8000),
 			"gunicorn_workers": web_worker_count,
+			"gunicorn_threads_per_worker": int(config.get("gunicorn_threads_per_worker") or 0),
 			"gunicorn_max_requests": max_requests,
 			"gunicorn_max_requests_jitter": compute_max_requests_jitter(max_requests),
 			"bench_name": get_bench_name(bench_path),
