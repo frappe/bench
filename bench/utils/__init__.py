@@ -176,6 +176,73 @@ def pause_exec(seconds=10):
 	print(" " * 40, end="\r")
 
 
+REDACTED = "********"
+SECRET_HINTS = ("password", "passwd", "secret", "token")
+SECRET_ARGS = {"set-admin-password": 0, "set-password": 1, "set-config": 1}
+COMMANDS = {*SECRET_ARGS, "worker", "set-common-config"}
+URL_CREDENTIALS = re.compile(r"(://(?:[^\s/@:]*:)?)[^\s/@:]+@")
+
+
+def is_secret(name: str, config_key: bool = False) -> bool:
+	name = name.lower()
+	return any(hint in name for hint in SECRET_HINTS) or (
+		config_key and name.endswith("key")
+	)
+
+
+def redact_url(text: str) -> str:
+	return URL_CREDENTIALS.sub(rf"\g<1>{REDACTED}@", text)
+
+
+def redact_secrets(args: list[str]) -> list[str]:
+	redacted, command, positionals = [], None, []
+	mask_next = config_key_next = options_ended = False
+
+	for arg in args:
+		option, has_value, _ = arg.partition("=")
+
+		if mask_next:
+			arg, mask_next = REDACTED, False
+		elif config_key_next:
+			mask_next, config_key_next = is_secret(arg, config_key=True), False
+		elif arg == "--" and not options_ended:
+			options_ended = True
+		elif arg.startswith("-") and not options_ended:
+			if arg.startswith("--") and is_secret(option):
+				if has_value:
+					arg = f"{option}={REDACTED}"
+				else:
+					mask_next = True
+			elif command == "worker" and arg.startswith("-p"):
+				if arg == "-p":
+					mask_next = True
+				else:
+					arg = f"-p{REDACTED}"
+			elif command == "set-common-config" and arg in ("-c", "--config"):
+				config_key_next = True
+		elif command in SECRET_ARGS:
+			positionals.append(arg)
+			if len(positionals) - 1 == SECRET_ARGS[command] and (
+				command != "set-config" or is_secret(positionals[0], config_key=True)
+			):
+				arg = REDACTED
+		elif arg in COMMANDS:
+			command = arg
+
+		redacted.append(redact_url(arg))
+
+	return redacted
+
+
+def redact_command(cmd: str) -> str:
+	try:
+		args = split(cmd)
+	except ValueError:
+		return redact_url(cmd)
+	redacted = redact_secrets(args)
+	return cmd if redacted == args else " ".join(redacted)
+
+
 def exec_cmd(cmd, cwd=".", env=None, _raise=True):
 	if env:
 		env.update(os.environ.copy())
@@ -183,7 +250,7 @@ def exec_cmd(cmd, cwd=".", env=None, _raise=True):
 	click.secho(f"$ {cmd}", fg="bright_black")
 
 	cwd_info = f"cd {cwd} && " if cwd != "." else ""
-	cmd_log = f"{cwd_info}{cmd}"
+	cmd_log = f"{cwd_info}{redact_command(cmd)}"
 	logger.debug(cmd_log)
 	spl_cmd = split(cmd)
 	return_code = subprocess.call(spl_cmd, cwd=cwd, universal_newlines=True, env=env)
