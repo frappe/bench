@@ -266,15 +266,16 @@ def get_app_name(bench_path: str, folder_name: str) -> str:
 		# retrieve app name from setup.py as fallback
 		with open(setup_py_path, "rb") as f:
 			warnings.warn(
-			"setup.py is deprecated. Please migrate to pyproject.toml (PEP 621) for future releases.",
-			DeprecationWarning,
-		)
+				"setup.py is deprecated. Please migrate to pyproject.toml (PEP 621) for future releases.",
+				DeprecationWarning,
+				stacklevel=2,
+			)
 			app_name = get_app_name_from_setup(f.read().decode("utf-8"))
 
 	if not app_name:
 		raise AppInstallationError(
-            "Could not determine the package name. Checked pyproject.toml, setup.cfg, and setup.py."
-        )
+			"Could not determine the package name. Checked pyproject.toml, setup.cfg, and setup.py."
+		)
 
 
 	if app_name and folder_name != app_name:
@@ -288,10 +289,7 @@ def get_pyproject(pyproject_path: str) -> Optional[dict]:
 	if not os.path.exists(pyproject_path):
 		return None
 
-	try:
-		from tomli import load
-	except ImportError:
-		from tomllib import load
+	from tomllib import load
 
 	with open(pyproject_path, "rb") as f:
 		return load(f)

@@ -59,14 +59,14 @@ class AppMeta:
 				2. git@github.com:frappe/healthcare.git
 				3. frappe/healthcare@develop
 				4. healthcare
-				5. healthcare@develop, healthcare@v13.12.1
+				5. healthcare@develop, healthcare@v15.0.0
 
 		References for Version Identifiers:
 		 * https://www.python.org/dev/peps/pep-0440/#version-specifiers
 		 * https://docs.npmjs.com/about-semantic-versioning
 
 		class Healthcare(AppConfig):
-				dependencies = [{"frappe/erpnext": "~13.17.0"}]
+				dependencies = [{"frappe/erpnext": "~15.0.0"}]
 		"""
 		self.name = name.rstrip("/")
 		self.remote_server = "github.com"
