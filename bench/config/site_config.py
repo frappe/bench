@@ -24,31 +24,37 @@ def update_site_config(site, new_config, bench_path="."):
 	put_site_config(site, config, bench_path=bench_path)
 
 
-def set_nginx_port(site, port, bench_path=".", gen_config=True):
+def set_nginx_port(site, port, bench_path=".", gen_config=True, yes=False):
 	set_site_config_nginx_property(
-		site, {"nginx_port": port}, bench_path=bench_path, gen_config=gen_config
+		site, {"nginx_port": port}, bench_path=bench_path, gen_config=gen_config, yes=yes
 	)
 
 
-def set_ssl_certificate(site, ssl_certificate, bench_path=".", gen_config=True):
+def set_ssl_certificate(site, ssl_certificate, bench_path=".", gen_config=True, yes=False):
 	set_site_config_nginx_property(
 		site,
 		{"ssl_certificate": ssl_certificate},
 		bench_path=bench_path,
 		gen_config=gen_config,
+		yes=yes,
 	)
 
 
-def set_ssl_certificate_key(site, ssl_certificate_key, bench_path=".", gen_config=True):
+def set_ssl_certificate_key(
+	site, ssl_certificate_key, bench_path=".", gen_config=True, yes=False
+):
 	set_site_config_nginx_property(
 		site,
 		{"ssl_certificate_key": ssl_certificate_key},
 		bench_path=bench_path,
 		gen_config=gen_config,
+		yes=yes,
 	)
 
 
-def set_site_config_nginx_property(site, config, bench_path=".", gen_config=True):
+def set_site_config_nginx_property(
+	site, config, bench_path=".", gen_config=True, yes=False
+):
 	from bench.config.nginx import make_nginx_conf
 	from bench.bench import Bench
 
@@ -56,7 +62,7 @@ def set_site_config_nginx_property(site, config, bench_path=".", gen_config=True
 		raise Exception("No such site")
 	update_site_config(site, config, bench_path=bench_path)
 	if gen_config:
-		make_nginx_conf(bench_path=bench_path)
+		make_nginx_conf(bench_path=bench_path, yes=yes)
 
 
 def set_url_root(site, url_root, bench_path="."):

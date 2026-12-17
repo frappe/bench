@@ -41,7 +41,7 @@ class TestUtils(unittest.TestCase):
 			"https://github.com/frappe/frappe.git", frappe_branch="develop"
 		)
 		is_valid_frappe_branch(
-			"https://github.com/frappe/frappe.git", frappe_branch="v13.29.0"
+			"https://github.com/frappe/frappe.git", frappe_branch="v15.0.0"
 		)
 
 	def test_app_states(self):
@@ -104,3 +104,51 @@ class TestUtils(unittest.TestCase):
 		self.assertEqual(
 			(app.use_ssh, app.org, app.repo, app.app_name), (True, "frappe", "frappe", "frappe")
 		)
+
+	def test_resolve_deps_overwrite_skips_prompt(self):
+		from unittest.mock import MagicMock, patch
+
+		from bench.app import install_resolved_deps
+
+		app = MagicMock(tag="v1")
+		fake_bench = MagicMock()
+		fake_bench.apps.states = {"my_app": {"resolution": {"branch": "v1"}}}
+
+		with (
+			patch(
+				"bench.utils.app.check_existing_dir", return_value=(True, "apps/my_app")
+			),
+			patch("bench.app.click.confirm", side_effect=AssertionError("prompted")),
+			patch("bench.app.shutil.rmtree") as rmtree,
+		):
+			install_resolved_deps(fake_bench, {"my_app": app}, overwrite=True)
+
+		rmtree.assert_called_once_with("apps/my_app")
+		app.install_resolved_apps.assert_called_once()
+
+	def test_node_install_command(self):
+		from tempfile import TemporaryDirectory
+		from unittest.mock import patch
+
+		from bench.exceptions import ValidationError
+		from bench.utils.bench import get_node_install_command
+
+		with TemporaryDirectory() as app_path:
+			self.assertEqual(get_node_install_command(app_path), "yarn install --check-files")
+
+			open(os.path.join(app_path, "pnpm-lock.yaml"), "w").close()
+			with patch("bench.utils.bench.which", return_value="/usr/bin/pnpm"):
+				self.assertEqual(
+					get_node_install_command(app_path),
+					"pnpm install --frozen-lockfile --config.confirm-modules-purge=false",
+				)
+				self.assertEqual(
+					get_node_install_command(app_path, verbose=True),
+					"pnpm install --frozen-lockfile --config.confirm-modules-purge=false --loglevel debug",
+				)
+
+			with (
+				patch("bench.utils.bench.which", return_value=None),
+				self.assertRaisesRegex(ValidationError, "needs pnpm"),
+			):
+				get_node_install_command(app_path)

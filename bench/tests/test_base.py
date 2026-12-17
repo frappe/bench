@@ -13,12 +13,7 @@ from bench.utils import paths_in_bench, exec_cmd
 from bench.utils.system import init
 from bench.bench import Bench
 
-PYTHON_VER = sys.version_info
-
-FRAPPE_BRANCH = "version-13-hotfix"
-if PYTHON_VER.major == 3:
-	if PYTHON_VER.minor >= 10:
-		FRAPPE_BRANCH = "develop"
+FRAPPE_BRANCH = "develop"
 
 
 class TestBenchBase(unittest.TestCase):
