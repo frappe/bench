@@ -117,10 +117,7 @@ def install_python_dev_dependencies(bench_path=".", apps=None, verbose=False):
 
 
 def _generate_dev_deps_pattern(pyproject_path):
-	try:
-		from tomli import loads
-	except ImportError:
-		from tomllib import loads
+	from tomllib import loads
 
 	requirements_pattern = ""
 	with open(pyproject_path) as f:
