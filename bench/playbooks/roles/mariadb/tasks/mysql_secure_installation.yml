@@ -17,6 +17,9 @@
     - localhost
     - 127.0.0.1
     - ::1
+  # The MySQL Python package is installed for the system Python, not for the one running Ansible
+  vars:
+    ansible_python_interpreter: /usr/bin/python3
 
 - name: Reload privilege tables
   command: 'mariadb -ne "{{ item }}"'
