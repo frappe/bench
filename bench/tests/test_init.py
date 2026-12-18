@@ -143,7 +143,6 @@ class TestBenchInit(TestBenchBase):
 		).decode("utf8")
 		self.assertTrue(app_installed_in_env)
 
-	@unittest.skipIf(FRAPPE_BRANCH != "develop", "only for develop branch")
 	def test_get_app_resolve_deps(self):
 		FRAPPE_APP = "healthcare"
 		self.init_bench("test-bench", skip_assets=True)
@@ -227,20 +226,16 @@ setup(name='{app_name}', version='0.1.0', packages=find_packages())
 		bench_path = os.path.join(self.benches_path, "test-bench")
 		app_path = os.path.join(bench_path, "apps", "frappe")
 
-		# * chore: change to 14 when avalible
-		prevoius_branch = "version-13"
-		if FRAPPE_BRANCH != "develop":
-			# assuming we follow `version-#`
-			prevoius_branch = f"version-{int(FRAPPE_BRANCH.split('-')[1]) - 1}"
+		previous_branch = "version-15"
 
 		successful_switch = not exec_cmd(
-			f"bench switch-to-branch {prevoius_branch} frappe --upgrade",
+			f"bench switch-to-branch {previous_branch} frappe --upgrade",
 			cwd=bench_path,
 			_raise=False,
 		)
 		if successful_switch:
 			app_branch_after_switch = str(git.Repo(path=app_path).active_branch)
-			self.assertEqual(prevoius_branch, app_branch_after_switch)
+			self.assertEqual(app_branch_after_switch, previous_branch)
 
 		successful_switch = not exec_cmd(
 			f"bench switch-to-branch {FRAPPE_BRANCH} frappe --upgrade",
@@ -249,7 +244,7 @@ setup(name='{app_name}', version='0.1.0', packages=find_packages())
 		)
 		if successful_switch:
 			app_branch_after_second_switch = str(git.Repo(path=app_path).active_branch)
-			self.assertEqual(FRAPPE_BRANCH, app_branch_after_second_switch)
+			self.assertEqual(app_branch_after_second_switch, FRAPPE_BRANCH)
 
 
 if __name__ == "__main__":

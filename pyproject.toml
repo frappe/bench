@@ -3,7 +3,7 @@ name = "frappe-bench"
 description = "CLI to manage Multi-tenant deployments for Frappe apps"
 readme = "README.md"
 license = "GPL-3.0-only"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 authors = [
     { name = "Frappe Technologies Pvt Ltd", email = "developers@frappe.io" },
 ]
@@ -27,7 +27,6 @@ dependencies = [
     "requests~=2.33.0",
     "semantic-version~=2.10.0",
     "setuptools>=83.0.0",
-    "tomli;python_version<'3.11'",
     "uv~=0.13.5",
 ]
 dynamic = [
