@@ -5,10 +5,9 @@ Installs MariaDB
 ## Supported platforms
 
 ```
-CentOS 6 & 7
-Ubuntu 14.04
-Ubuntu 16.04
-Debain 9
+CentOS Stream 9
+Ubuntu 22.04 & 24.04
+Debian 12
 ```
 
 ## Post install
@@ -24,7 +23,7 @@ None
 MariaDB version:
 
 ```
-mariadb_version: 10.2
+mariadb_version: 10.11
 ```
 
 Configuration template:
