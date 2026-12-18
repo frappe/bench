@@ -4,6 +4,7 @@ import os
 import pwd
 import shutil
 import sys
+import tempfile
 
 # imports - module imports
 import bench
@@ -202,17 +203,21 @@ def fix_prod_setup_perms(bench_path=".", frappe_user=None):
 
 
 def setup_fonts():
-	fonts_path = os.path.join("/tmp", "fonts")
-
 	if os.path.exists("/etc/fonts_backup"):
 		return
 
-	exec_cmd("git clone https://github.com/frappe/fonts.git", cwd="/tmp")
-	os.rename("/etc/fonts", "/etc/fonts_backup")
-	os.rename("/usr/share/fonts", "/usr/share/fonts_backup")
-	os.rename(os.path.join(fonts_path, "etc_fonts"), "/etc/fonts")
-	os.rename(os.path.join(fonts_path, "usr_share_fonts"), "/usr/share/fonts")
-	shutil.rmtree(fonts_path)
+	# A leftover /tmp/fonts from an earlier run made the clone fail
+	tmp_dir = tempfile.mkdtemp()
+	try:
+		exec_cmd("git clone https://github.com/frappe/fonts.git fonts", cwd=tmp_dir)
+		fonts_path = os.path.join(tmp_dir, "fonts")
+		os.rename("/etc/fonts", "/etc/fonts_backup")
+		os.rename("/usr/share/fonts", "/usr/share/fonts_backup")
+		os.rename(os.path.join(fonts_path, "etc_fonts"), "/etc/fonts")
+		os.rename(os.path.join(fonts_path, "usr_share_fonts"), "/usr/share/fonts")
+	finally:
+		shutil.rmtree(tmp_dir)
+
 	exec_cmd("fc-cache -fv")
 
 def get_mariadb_pkgconfig_path() -> str:

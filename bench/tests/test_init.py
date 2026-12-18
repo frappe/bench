@@ -3,6 +3,8 @@ import json
 import os
 import subprocess
 import unittest
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 # imports - third paty imports
 import git
@@ -21,6 +23,42 @@ TEST_FRAPPE_APP = "frappe_docs"
 
 
 class TestBenchInit(TestBenchBase):
+	@patch("bench.bench.use_uv", return_value=True)
+	def test_python_requirements_without_apps(self, _use_uv):
+		with TemporaryDirectory() as bench_dir:
+			setup = Bench(bench_dir).setup
+			with patch.object(setup, "pip") as pip, patch.object(setup, "run") as run:
+				setup.python()
+
+		pip.assert_called_once_with()
+		run.assert_not_called()
+
+	def test_macos_python_requirements_pkg_config_path(self):
+		pkg_config_path = "/mariadb/lib/pkgconfig"
+		frappe_env = {"PKG_CONFIG_PATH": pkg_config_path}
+		with (
+			TemporaryDirectory() as bench_dir,
+			patch("bench.bench.sys.platform", "darwin"),
+			patch("bench.utils.app.get_current_frappe_version", return_value=16),
+			patch("bench.bench.check_pkg_config"),
+			patch("bench.bench.get_mariadb_pkgconfig_path", return_value=pkg_config_path),
+			patch("bench.bench.get_app_name", side_effect=lambda _, app: app),
+		):
+			setup = Bench(bench_dir).setup
+			for use_uv, return_codes, expected_envs in (
+				(False, [0, 0], [frappe_env, None]),
+				(True, [1, 0, 0], [frappe_env, frappe_env, None]),
+				(True, [0], [frappe_env]),
+			):
+				with (
+					self.subTest(use_uv=use_uv, return_codes=return_codes),
+					patch("bench.bench.use_uv", return_value=use_uv),
+					patch.object(setup, "pip"),
+					patch.object(setup, "run", side_effect=return_codes) as run,
+				):
+					setup.python(apps=("frappe", "erpnext"))
+					self.assertEqual([call.kwargs["env"] for call in run.call_args_list], expected_envs)
+
 	def test_utils(self):
 		self.assertEqual(subprocess.call("bench"), 0)
 
@@ -105,7 +143,6 @@ class TestBenchInit(TestBenchBase):
 		).decode("utf8")
 		self.assertTrue(app_installed_in_env)
 
-	@unittest.skipIf(FRAPPE_BRANCH != "develop", "only for develop branch")
 	def test_get_app_resolve_deps(self):
 		FRAPPE_APP = "healthcare"
 		self.init_bench("test-bench", skip_assets=True)
@@ -189,20 +226,16 @@ setup(name='{app_name}', version='0.1.0', packages=find_packages())
 		bench_path = os.path.join(self.benches_path, "test-bench")
 		app_path = os.path.join(bench_path, "apps", "frappe")
 
-		# * chore: change to 14 when avalible
-		prevoius_branch = "version-13"
-		if FRAPPE_BRANCH != "develop":
-			# assuming we follow `version-#`
-			prevoius_branch = f"version-{int(FRAPPE_BRANCH.split('-')[1]) - 1}"
+		previous_branch = "version-15"
 
 		successful_switch = not exec_cmd(
-			f"bench switch-to-branch {prevoius_branch} frappe --upgrade",
+			f"bench switch-to-branch {previous_branch} frappe --upgrade",
 			cwd=bench_path,
 			_raise=False,
 		)
 		if successful_switch:
 			app_branch_after_switch = str(git.Repo(path=app_path).active_branch)
-			self.assertEqual(prevoius_branch, app_branch_after_switch)
+			self.assertEqual(app_branch_after_switch, previous_branch)
 
 		successful_switch = not exec_cmd(
 			f"bench switch-to-branch {FRAPPE_BRANCH} frappe --upgrade",
@@ -211,7 +244,7 @@ setup(name='{app_name}', version='0.1.0', packages=find_packages())
 		)
 		if successful_switch:
 			app_branch_after_second_switch = str(git.Repo(path=app_path).active_branch)
-			self.assertEqual(FRAPPE_BRANCH, app_branch_after_second_switch)
+			self.assertEqual(app_branch_after_second_switch, FRAPPE_BRANCH)
 
 
 if __name__ == "__main__":

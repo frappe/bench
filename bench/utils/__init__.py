@@ -6,6 +6,7 @@ import re
 import subprocess
 import sys
 import hashlib
+import tarfile
 from functools import lru_cache
 from glob import glob
 from pathlib import Path
@@ -23,12 +24,6 @@ from bench.exceptions import (
 	CommandFailedError,
 	InvalidRemoteException,
 )
-
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-	from typing import Optional
-
 
 logger = logging.getLogger(PROJECT_NAME)
 paths_in_app = ("hooks.py", "modules.txt", "patches.txt")
@@ -619,15 +614,15 @@ def get_app_cache_extract_filter(
 ):  # -> Callable[[TarInfo, str], TarInfo | None]
 	state = dict(count=0, size=0)
 
-	AbsoluteLinkError = Exception
+	# Added in 3.11.4, missing in earlier 3.11 patch releases
+	if hasattr(tarfile, "data_filter"):
+		data_filter = tarfile.data_filter
+		AbsoluteLinkError = tarfile.AbsoluteLinkError
+	else:
+		AbsoluteLinkError = Exception
 
-	def data_filter(m: TarInfo, _: str) -> TarInfo:
-		return m
-
-	if (
-		sys.version_info.major == 3 and sys.version_info.minor > 7
-	) or sys.version_info.major > 3:
-		from tarfile import data_filter, AbsoluteLinkError
+		def data_filter(m: TarInfo, _: str) -> TarInfo:
+			return m
 
 	def filter_function(member: TarInfo, dest_path: str) -> Optional[TarInfo]:
 		state["count"] += 1
@@ -650,14 +645,7 @@ def get_app_cache_extract_filter(
 
 def get_file_md5(p: Path) -> "str":
 	with open(p.as_posix(), "rb") as f:
-		try:
-			file_md5 = hashlib.md5(usedforsecurity=False)
-
-		# Will throw if < 3.9, can be removed once support
-		# is dropped
-		except TypeError:
-			file_md5 = hashlib.md5()
-
+		file_md5 = hashlib.md5(usedforsecurity=False)
 		while chunk := f.read(2**16):
 			file_md5.update(chunk)
 	return file_md5.hexdigest()

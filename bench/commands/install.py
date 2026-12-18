@@ -27,7 +27,7 @@ def install_prerequisites():
 )
 @click.option("--mysql_root_password", "--mysql-root-password",
 			  "--mariadb_root_password", "--mariadb-root-password", default="")
-@click.option("--version", default="10.3")
+@click.option("--version", default="10.11")
 def install_mariadb(mysql_root_password, version):
 	if mysql_root_password:
 		extra_vars.update(

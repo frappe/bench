@@ -1,11 +1,24 @@
 ---
+- name: Create apt keyrings directory
+  file:
+    path: /etc/apt/keyrings
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Add repo key
+  get_url:
+    url: https://mariadb.org/mariadb_release_signing_key.asc
+    dest: /etc/apt/keyrings/mariadb-keyring.asc
+    owner: root
+    group: root
+    mode: "0644"
+  register: mariadb_key
+
 - name: Add repo file
   template: src=mariadb_ubuntu.list.j2 dest=/etc/apt/sources.list.d/mariadb.list owner=root group=root mode=0644
   register: mariadb_list
-
-- name: Add repo key
-  apt_key: id=1BB943DB url=http://keyserver.ubuntu.com/pks/lookup?op=get&search=0xCBCB082A1BB943DB state=present
-  register: mariadb_key
 
 - name: Update apt cache
   apt: update_cache=yes
@@ -20,7 +33,7 @@
     pkg:
       - mariadb-server
       - mariadb-client
-      - libmariadbclient18
+      - libmariadb3
     state: present
 
 - name: Install MySQLdb Python package for secure installations.

@@ -66,9 +66,9 @@ def run_certbot_and_setup_ssl(site, custom_domain, bench_path, interactive=True)
 	service("nginx", "stop")
 
 	try:
-		interactive = "" if interactive else "-n"
+		certbot_flags = "" if interactive else "-n"
 		exec_cmd(
-			f"{get_certbot_path()} {interactive} --config /etc/letsencrypt/configs/{custom_domain or site}.cfg certonly"
+			f"{get_certbot_path()} {certbot_flags} --config /etc/letsencrypt/configs/{custom_domain or site}.cfg certonly"
 		)
 	except CommandFailedError:
 		service("nginx", "start")
@@ -90,7 +90,7 @@ def run_certbot_and_setup_ssl(site, custom_domain, bench_path, interactive=True)
 	else:
 		update_site_config(site, ssl_config, bench_path=bench_path)
 
-	make_nginx_conf(bench_path)
+	make_nginx_conf(bench_path, yes=not interactive)
 	service("nginx", "start")
 
 
@@ -127,13 +127,14 @@ def get_certbot_path():
 		)
 
 
-def renew_certs():
+def renew_certs(yes=False):
 	# Needs to be run with sudo
-	click.confirm(
-		"Running this will stop the nginx service temporarily causing your sites to go offline\n"
-		"Do you want to continue?",
-		abort=True,
-	)
+	if not yes:
+		click.confirm(
+			"Running this will stop the nginx service temporarily causing your sites to go offline\n"
+			"Do you want to continue?",
+			abort=True,
+		)
 
 	setup_crontab()
 
