@@ -177,7 +177,11 @@ def get_current_branch(app, bench_path="."):
 	from bench.utils import get_cmd_output
 
 	repo_dir = get_repo_dir(app, bench_path=bench_path)
-	return get_cmd_output("git symbolic-ref -q --short HEAD", cwd=repo_dir)
+	try:
+		return get_cmd_output("git symbolic-ref -q --short HEAD", cwd=repo_dir)
+	except Exception:
+		# If we are in Detached HEAD state (e.g. pinned tag), this returns None
+		return None
 
 
 @lru_cache(maxsize=5)
