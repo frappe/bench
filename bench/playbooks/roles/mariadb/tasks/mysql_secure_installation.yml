@@ -1,8 +1,5 @@
 ---
 
-- debug:
-    msg: "{{ mysql_root_password }}"
-
 # create root .my.cnf config file
 - name: Add .my.cnf
   template: src=my.cnf.j2 dest=/root/.my.cnf owner=root group=root mode=0600
