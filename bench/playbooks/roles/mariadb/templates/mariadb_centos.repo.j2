@@ -1,7 +1,7 @@
-# MariaDB CentOS {{ ansible_distribution_major_version|int }} repository list
-# http://mariadb.org/mariadb/repositories/
+# MariaDB {{ mariadb_version }} CentOS {{ ansible_distribution_major_version|int }} repository list
+# https://mariadb.org/download/?t=repo-config
 [mariadb]
 name = MariaDB
-baseurl = http://yum.mariadb.org/{{ mariadb_version }}/centos{{ ansible_distribution_major_version|int }}-amd64
-gpgkey=https://yum.mariadb.org/RPM-GPG-KEY-MariaDB
-gpgcheck=1
+baseurl = https://dlm.mariadb.com/repo/mariadb-server/{{ mariadb_version }}/yum/rhel/{{ ansible_distribution_major_version|int }}/x86_64
+gpgkey = https://mariadb.org/mariadb_release_signing_key.asc
+gpgcheck = 1
