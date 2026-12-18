@@ -2,10 +2,7 @@
 - include_tasks: centos.yml
   when: ansible_distribution == 'CentOS' and ansible_distribution_major_version|int >= 6
 
-- include_tasks: ubuntu-trusty.yml
-  when: ansible_distribution == 'Ubuntu' and ansible_distribution_version == '14.04'
-
-- include_tasks: ubuntu-xenial_bionic.yml
+- include_tasks: ubuntu.yml
   when: ansible_distribution == 'Ubuntu' and ansible_distribution_major_version|int >= 16
 
 - name: Add configuration
