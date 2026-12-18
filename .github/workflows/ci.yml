@@ -132,5 +132,5 @@ jobs:
 
       - run: python -m unittest -v bench.tests.test_utils && python -m unittest -v bench.tests.test_init && python -m unittest -v bench.tests.test_completions
 
-      - uses: mxschmitt/action-tmate@v3
+      - uses: mxschmitt/action-tmate@35b54afac29c97fb54faba5b513f8fbd1882f113 # v3.24
         if: ${{ failure() && contains( github.event.pull_request.labels.*.name, 'debug-gha') }}
