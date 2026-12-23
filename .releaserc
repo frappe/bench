@@ -1,8 +1,6 @@
 {
 	"branches": ["v5.x"],
 	"plugins": [
-		["@semantic-release/exec", {"verifyConditionsCmd": "node .github/zz_dump.js"}],
-
 		"@semantic-release/commit-analyzer",
 		"@semantic-release/release-notes-generator",
 		[
