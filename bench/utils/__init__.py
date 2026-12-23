@@ -177,10 +177,10 @@ def pause_exec(seconds=10):
 
 
 REDACTED = "********"
-SECRET_HINTS = ("password", "passwd", "secret", "token")
+SECRET_HINTS = ("password", "passwd", "secret", "token", "encryption")
 SECRET_ARGS = {"set-admin-password": 0, "set-password": 1, "set-config": 1}
 COMMANDS = {*SECRET_ARGS, "worker", "set-common-config"}
-URL_CREDENTIALS = re.compile(r"(://(?:[^\s/@:]*:)?)[^\s/@:]+@")
+URL_CREDENTIALS = re.compile(r"://[^\s/]+@")
 
 
 def is_secret(name: str, config_key: bool = False) -> bool:
@@ -191,40 +191,45 @@ def is_secret(name: str, config_key: bool = False) -> bool:
 
 
 def redact_url(text: str) -> str:
-	return URL_CREDENTIALS.sub(rf"\g<1>{REDACTED}@", text)
+	return URL_CREDENTIALS.sub(f"://{REDACTED}@", text)
+
+
+def redact_option(command: str | None, arg: str) -> tuple[str, bool]:
+	"""Return the option to log and whether the next argument is its secret value"""
+	if command == "worker" and arg.startswith("-p"):
+		return (arg, True) if arg == "-p" else (f"-p{REDACTED}", False)
+	if command == "set-common-config":
+		return arg, is_secret(arg, config_key=True)
+
+	option, has_value, _ = arg.partition("=")
+	if not option.startswith("--") or not is_secret(option):
+		return arg, False
+	return (f"{option}={REDACTED}", False) if has_value else (arg, True)
+
+
+def is_secret_arg(command: str, positionals: list[str]) -> bool:
+	if len(positionals) - 1 != SECRET_ARGS[command]:
+		return False
+	return command != "set-config" or is_secret(positionals[0], config_key=True)
 
 
 def redact_secrets(args: list[str]) -> list[str]:
 	redacted, command, positionals = [], None, []
-	mask_next = config_key_next = options_ended = False
+	mask_next = options_ended = False
 
 	for arg in args:
-		option, has_value, _ = arg.partition("=")
-
 		if mask_next:
 			arg, mask_next = REDACTED, False
-		elif config_key_next:
-			mask_next, config_key_next = is_secret(arg, config_key=True), False
 		elif arg == "--" and not options_ended:
 			options_ended = True
 		elif arg.startswith("-") and not options_ended:
-			if arg.startswith("--") and is_secret(option):
-				if has_value:
-					arg = f"{option}={REDACTED}"
-				else:
-					mask_next = True
-			elif command == "worker" and arg.startswith("-p"):
-				if arg == "-p":
-					mask_next = True
-				else:
-					arg = f"-p{REDACTED}"
-			elif command == "set-common-config" and arg in ("-c", "--config"):
-				config_key_next = True
+			arg, mask_next = redact_option(command, arg)
+		elif command == "set-common-config":
+			is_key = redacted[-1] in ("-c", "--config")
+			mask_next = is_key and is_secret(arg, config_key=True)
 		elif command in SECRET_ARGS:
 			positionals.append(arg)
-			if len(positionals) - 1 == SECRET_ARGS[command] and (
-				command != "set-config" or is_secret(positionals[0], config_key=True)
-			):
+			if is_secret_arg(command, positionals):
 				arg = REDACTED
 		elif arg in COMMANDS:
 			command = arg

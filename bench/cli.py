@@ -68,7 +68,6 @@ def cli():
 	global from_command_line, bench_config, is_envvar_warn_set, verbose
 
 	from_command_line = True
-	# only for logging: secrets passed as arguments must not end up in bench.log
 	command = " ".join(redact_secrets(sys.argv))
 	argv = set(sys.argv)
 	is_envvar_warn_set = not (os.environ.get("BENCH_DEVELOPER") or os.environ.get("CI"))

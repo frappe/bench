@@ -164,6 +164,8 @@ class TestUtils(unittest.TestCase):
 			"drop-site s --db-root-password r --force --no-backup": f"drop-site s --db-root-password {R} --force --no-backup",
 			"--site s reinstall --admin-password a --db-root-password r --yes": f"--site s reinstall --admin-password {R} --db-root-password {R} --yes",
 			"--site s restore f.sql.gz --db-root-password r": f"--site s restore f.sql.gz --db-root-password {R}",
+			"--site s restore f.sql.gz --encryption-key k --force": f"--site s restore f.sql.gz --encryption-key {R} --force",
+			"--site s partial-restore f.sql.gz --encryption-key=k": f"--site s partial-restore f.sql.gz --encryption-key={R}",
 			"--site s add-user a@b.c --password p --add-role Sales User": f"--site s add-user a@b.c --password {R} --add-role Sales User",
 			"--site s add-system-manager a@b.c --password=p": f"--site s add-system-manager a@b.c --password={R}",
 			"setup role mariadb --mysql_root_password r": f"setup role mariadb --mysql_root_password {R}",
@@ -184,9 +186,14 @@ class TestUtils(unittest.TestCase):
 			"--site s set-config -p developer_mode 1": "--site s set-config -p developer_mode 1",
 			"config set-common-config -c root_password p -c background_workers 2": f"config set-common-config -c root_password {R} -c background_workers 2",
 			"config set-common-config --config redis_password p": f"config set-common-config --config redis_password {R}",
-			"get-app https://user:tok@github.com/org/app": f"get-app https://user:{R}@github.com/org/app",
+			"config set-common-config -c title token -c root_password p": f"config set-common-config -c title token -c root_password {R}",
+			"config set-common-config --config=redis_password p": f"config set-common-config --config=redis_password {R}",
+			"get-app https://user:tok@github.com/org/app": f"get-app https://{R}@github.com/org/app",
+			"get-app https://tok:x-oauth-basic@github.com/org/app": f"get-app https://{R}@github.com/org/app",
 			"get-app https://tok@github.com/org/app --branch develop": f"get-app https://{R}@github.com/org/app --branch develop",
-			"init b --frappe-path=https://u:p@git.example.com/frappe": f"init b --frappe-path=https://u:{R}@git.example.com/frappe",
+			"get-app https://user:a:b@c@github.com/org/app": f"get-app https://{R}@github.com/org/app",
+			"get-app https://github.com/org/app --cache-key 1a2b": "get-app https://github.com/org/app --cache-key 1a2b",
+			"init b --frappe-path=https://u:p@git.example.com/frappe": f"init b --frappe-path=https://{R}@git.example.com/frappe",
 			"get-app git@github.com:org/app": "get-app git@github.com:org/app",
 			"get-app https://github.com/org/app": "get-app https://github.com/org/app",
 			"--site s migrate --skip-failing": "--site s migrate --skip-failing",
@@ -227,5 +234,5 @@ class TestUtils(unittest.TestCase):
 		)
 		self.assertEqual(
 			redact_command("git clone https://u:p@x.io/a 'oops"),
-			"git clone https://u:********@x.io/a 'oops",
+			"git clone https://********@x.io/a 'oops",
 		)
