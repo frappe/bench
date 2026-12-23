@@ -41,7 +41,7 @@ class TestUtils(unittest.TestCase):
 			"https://github.com/frappe/frappe.git", frappe_branch="develop"
 		)
 		is_valid_frappe_branch(
-			"https://github.com/frappe/frappe.git", frappe_branch="v13.29.0"
+			"https://github.com/frappe/frappe.git", frappe_branch="v15.0.0"
 		)
 
 	def test_app_states(self):

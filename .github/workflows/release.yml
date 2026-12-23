@@ -3,10 +3,20 @@ on:
   push:
     branches:
       - v5.x
+
+permissions:
+  contents: read
+
 jobs:
   release:
     name: Release
     runs-on: ubuntu-latest
+    permissions:
+      # Push the version bump commit and tag, and create the GitHub release
+      contents: write
+      # Comment on the issues and pull requests in a release
+      issues: write
+      pull-requests: write
     steps:
       - uses: actions/checkout@v6
         with:
@@ -18,14 +28,15 @@ jobs:
         with:
           python-version: '3.14'
 
+      # semantic-release 26 needs Node 26.13, so keep it on 25 while this job uses Node 24
       - name: Setup dependencies
         run: |
-          npm install @semantic-release/git @semantic-release/exec --no-save
-          python3 -m pip install wheel twine hatch==1.14.1
+          npm install --no-save --ignore-scripts semantic-release@25.0.9 @semantic-release/git@11.0.1 @semantic-release/exec@7.1.0
+          python3 -m pip install --only-binary :all: hatch==1.18.2 twine==7.0.0
 
       - name: Create Release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PYPI_PASSWORD: ${{ secrets.PYPI_PASSWORD }}
           PYPI_USERNAME: ${{ secrets.PYPI_USERNAME }}
-        run: npx semantic-release
+        run: npx --no-install semantic-release

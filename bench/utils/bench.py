@@ -63,18 +63,7 @@ def get_venv_path(verbose=False, python="python3"):
 
 def update_node_packages(bench_path=".", apps=None, verbose=None):
 	print("Updating node packages...")
-	from distutils.version import LooseVersion
-
-	from bench.utils.app import get_develop_version
-
-	v = LooseVersion(get_develop_version("frappe", bench_path=bench_path))
-
-	# After rollup was merged, frappe_version = 10.1
-	# if develop_verion is 11 and up, only then install yarn
-	if v < LooseVersion("11.x.x-develop"):
-		update_npm_packages(bench_path, apps=apps, verbose=verbose)
-	else:
-		update_yarn_packages(bench_path, apps=apps, verbose=verbose)
+	update_yarn_packages(bench_path, apps=apps, verbose=verbose)
 
 
 def install_python_dev_dependencies(bench_path=".", apps=None, verbose=False):
@@ -117,10 +106,7 @@ def install_python_dev_dependencies(bench_path=".", apps=None, verbose=False):
 
 
 def _generate_dev_deps_pattern(pyproject_path):
-	try:
-		from tomli import loads
-	except ImportError:
-		from tomllib import loads
+	from tomllib import loads
 
 	requirements_pattern = ""
 	with open(pyproject_path) as f:
@@ -173,43 +159,6 @@ def update_yarn_packages(bench_path=".", apps=None, verbose=None):
 		if os.path.exists(os.path.join(app_path, "package.json")):
 			click.secho(f"\nInstalling node dependencies for {app}", fg="yellow")
 			bench.run(get_node_install_command(app_path, verbose), cwd=app_path)
-
-
-def update_npm_packages(bench_path=".", apps=None, verbose=None):
-	verbose = bench.cli.verbose or verbose
-	npm_install = "npm install --verbose" if verbose else "npm install"
-	apps_dir = os.path.join(bench_path, "apps")
-	package_json = {}
-
-	if not apps:
-		apps = os.listdir(apps_dir)
-
-	for app in apps:
-		package_json_path = os.path.join(apps_dir, app, "package.json")
-
-		if os.path.exists(package_json_path):
-			with open(package_json_path) as f:
-				app_package_json = json.loads(f.read())
-				# package.json is usually a dict in a dict
-				for key, value in app_package_json.items():
-					if key not in package_json:
-						package_json[key] = value
-					else:
-						if isinstance(value, dict):
-							package_json[key].update(value)
-						elif isinstance(value, list):
-							package_json[key].extend(value)
-						else:
-							package_json[key] = value
-
-	if package_json == {}:
-		with open(os.path.join(os.path.dirname(__file__), "package.json")) as f:
-			package_json = json.loads(f.read())
-
-	with open(os.path.join(bench_path, "package.json"), "w") as f:
-		f.write(json.dumps(package_json, indent=1, sort_keys=True))
-
-	exec_cmd(npm_install, cwd=bench_path)
 
 
 def migrate_env(python, backup=False):
@@ -496,8 +445,6 @@ def update(
 	else:
 		apps = []
 
-	validate_branch()
-
 	version_upgrade = is_version_upgrade()
 	handle_version_upgrade(version_upgrade, bench_path, force, reset, conf)
 
@@ -679,36 +626,6 @@ def check_app_installed_legacy(app, bench_path="."):
 			if re.search(r"\b" + app + r"\b", out):
 				print(f"Cannot remove, app is installed on site: {site}")
 				sys.exit(1)
-
-
-def validate_branch():
-	from bench.bench import Bench
-	from bench.utils.app import get_current_branch
-
-	apps = Bench(".").apps
-
-	installed_apps = set(apps)
-	check_apps = {"frappe", "erpnext"}
-	intersection_apps = installed_apps.intersection(check_apps)
-
-	for app in intersection_apps:
-		branch = get_current_branch(app)
-
-		if branch == "master":
-			print(
-				"""'master' branch is renamed to 'version-11' since 'version-12' release.
-As of January 2020, the following branches are
-version		Frappe			ERPNext
-11		version-11		version-11
-12		version-12		version-12
-13		version-13		version-13
-14		develop			develop
-
-Please switch to new branches to get future updates.
-To switch to your required branch, run the following commands: bench switch-to-branch [branch-name]"""
-			)
-
-			sys.exit(1)
 
 
 def cache_helper(clear=False, remove_app="", remove_key="") -> None:

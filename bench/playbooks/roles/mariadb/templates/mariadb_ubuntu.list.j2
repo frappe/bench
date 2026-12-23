@@ -1,4 +1,4 @@
-# MariaDB Ubuntu {{ ansible_distribution_release | title }} repository list
-# http://mariadb.org/mariadb/repositories/
-deb http://ams2.mirrors.digitalocean.com/mariadb/repo/{{ mariadb_version }}/ubuntu {{ ansible_distribution_release | lower }} main
-deb-src http://ams2.mirrors.digitalocean.com/mariadb/repo/{{ mariadb_version }}/ubuntu {{ ansible_distribution_release | lower }} main
+# MariaDB {{ mariadb_version }} Ubuntu {{ ansible_distribution_release | title }} repository list
+# https://mariadb.org/download/?t=repo-config
+deb [signed-by=/etc/apt/keyrings/mariadb-keyring.asc] https://dlm.mariadb.com/repo/mariadb-server/{{ mariadb_version }}/repo/ubuntu {{ ansible_distribution_release | lower }} main
+deb-src [signed-by=/etc/apt/keyrings/mariadb-keyring.asc] https://dlm.mariadb.com/repo/mariadb-server/{{ mariadb_version }}/repo/ubuntu {{ ansible_distribution_release | lower }} main

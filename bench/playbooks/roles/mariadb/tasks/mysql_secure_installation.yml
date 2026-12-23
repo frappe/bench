@@ -1,8 +1,5 @@
 ---
 
-- debug:
-    msg: "{{ mysql_root_password }}"
-
 # create root .my.cnf config file
 - name: Add .my.cnf
   template: src=my.cnf.j2 dest=/root/.my.cnf owner=root group=root mode=0600
@@ -12,11 +9,14 @@
 # FLUSH PRIVILEGES;
 
 - name: Set root Password
-  mysql_user: login_password={{ mysql_root_password }} check_implicit_admin=yes name=root host={{ item }} password={{ mysql_root_password }} state=present
+  mysql_user: login_password={{ mysql_root_password }} check_implicit_admin=yes login_unix_socket={{ mysql_unix_socket[ansible_distribution] }} name=root host={{ item }} password={{ mysql_root_password }} state=present
   with_items:
     - localhost
     - 127.0.0.1
     - ::1
+  # The MySQL Python package is installed for the system Python, not for the one running Ansible
+  vars:
+    ansible_python_interpreter: /usr/bin/python3
 
 - name: Reload privilege tables
   command: 'mariadb -ne "{{ item }}"'
