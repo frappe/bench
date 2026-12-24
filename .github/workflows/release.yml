@@ -17,6 +17,8 @@ jobs:
       # Comment on the issues and pull requests in a release
       issues: write
       pull-requests: write
+    outputs:
+      version: ${{ steps.release.outputs.version }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -32,11 +34,38 @@ jobs:
       - name: Setup dependencies
         run: |
           npm install --no-save --ignore-scripts semantic-release@25.0.9 @semantic-release/git@11.0.1 @semantic-release/exec@7.1.0
-          python3 -m pip install --only-binary :all: hatch==1.18.2 twine==7.0.0
+          python3 -m pip install --only-binary :all: hatch==1.18.2
 
+      # .releaserc sets the version output, only when there is a new release
       - name: Create Release
+        id: release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PYPI_PASSWORD: ${{ secrets.PYPI_PASSWORD }}
-          PYPI_USERNAME: ${{ secrets.PYPI_USERNAME }}
         run: npx --no-install semantic-release
+
+      # The tag exists by now, so upload even if a later release step failed
+      - name: Upload distributions
+        if: ${{ !cancelled() && steps.release.outputs.version != '' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    name: Publish to PyPI
+    needs: release
+    if: ${{ !cancelled() && needs.release.outputs.version != '' }}
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/frappe-bench/${{ needs.release.outputs.version }}/
+    permissions:
+      # Authenticate with PyPI through trusted publishing
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3

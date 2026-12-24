@@ -28,7 +28,7 @@
 		],
 		[
 			"@semantic-release/exec", {
-				"publishCmd": "python -m twine upload dist/* -u $PYPI_USERNAME -p $PYPI_PASSWORD"
+				"publishCmd": 'echo "version=${nextRelease.version}" >> "$GITHUB_OUTPUT"'
 			}
 		]
 	]
