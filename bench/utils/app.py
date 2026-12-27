@@ -22,6 +22,11 @@ from bench.exceptions import (
 
 
 def is_version_upgrade(app="frappe", bench_path=".", branch=None):
+	branch = branch or get_current_branch(app, bench_path=bench_path)
+	if not branch:
+		local_version = get_major_version(get_current_version(app, bench_path=bench_path))
+		return (False, local_version, local_version)
+
 	upstream_version = get_upstream_version(app=app, branch=branch, bench_path=bench_path)
 
 	if not upstream_version:
@@ -177,7 +182,7 @@ def get_current_branch(app, bench_path="."):
 	from bench.utils import get_cmd_output
 
 	repo_dir = get_repo_dir(app, bench_path=bench_path)
-	return get_cmd_output("git symbolic-ref -q --short HEAD", cwd=repo_dir)
+	return get_cmd_output("git branch --show-current", cwd=repo_dir)
 
 
 @lru_cache(maxsize=5)
