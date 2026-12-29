@@ -5,9 +5,9 @@ from pathlib import Path
 import click
 
 from bench.commands.completion_utils import (
+	command_spec,
 	looks_like_path_name,
 	looks_like_path_option,
-	param_expects_path,
 )
 from bench.utils import find_parent_bench, get_cmd_output, get_env_frappe_commands
 from bench.utils.bench import get_env_cmd
@@ -23,6 +23,15 @@ FORWARDED_VALUE_OPTIONS = ["--site", "-s"]
 # Kept as a separate file so it gets syntax highlighting, linting, and can be
 # run or inspected directly without extracting it from a string constant.
 _FRAPPE_SPEC_COLLECTOR = Path(__file__).parent / "frappe_spec_collector.py"
+
+# Shell lookup function -> key in the spec of each command
+_LOOKUP_FUNCTIONS = {
+	"_bench_subcommands_for": "commands",
+	"_bench_options_for": "options",
+	"_bench_value_options_for": "value_options",
+	"_bench_path_options_for": "path_options",
+	"_bench_path_positionals_for": "path_positionals",
+}
 
 
 @click.command(
@@ -117,45 +126,18 @@ def generate_completion(
 
 
 def build_completion_spec(root_command: click.Command, verbose: bool = True) -> dict:
-	subcommands = {}
-	options = {}
-	value_options = {}
-	path_options = {}
-	path_positionals = {}
-
-	_collect_command_tree(
-		root_command,
-		(),
-		subcommands,
-		options,
-		value_options,
-		path_options,
-		path_positionals,
-	)
+	commands = {}
+	_collect_command_tree(root_command, (), commands)
 
 	bench_path = find_parent_bench(os.path.abspath("."))
 	frappe_commands = []
 	if bench_path:
 		frappe_commands = _unique(get_env_frappe_commands(bench_path))
-		_collect_frappe_tree(
-			bench_path,
-			subcommands,
-			options,
-			value_options,
-			path_options,
-			path_positionals,
-			frappe_commands,
-			verbose=verbose,
+		commands.update(
+			_collect_frappe_tree(bench_path, frappe_commands, verbose=verbose)
 		)
 
-	return {
-		"subcommands": subcommands,
-		"options": options,
-		"value_options": value_options,
-		"path_options": path_options,
-		"path_positionals": path_positionals,
-		"frappe_commands": frappe_commands,
-	}
+	return {"commands": commands, "frappe_commands": frappe_commands}
 
 
 def _get_frappe_spec_batch(bench_path, verbose: bool = True) -> dict | None:
@@ -184,49 +166,20 @@ def _get_frappe_spec_batch(bench_path, verbose: bool = True) -> dict | None:
 
 
 def _collect_frappe_tree(
-	bench_path,
-	subcommands,
-	options,
-	value_options,
-	path_options,
-	path_positionals,
-	fallback_commands,
-	verbose: bool = True,
-):
+	bench_path, fallback_commands, verbose: bool = True
+) -> dict:
 	spec = _get_frappe_spec_batch(bench_path, verbose=verbose)
 
-	if spec is not None:
-		if FRAPPE_KEY in spec and fallback_commands:
-			spec[FRAPPE_KEY]["commands"] = _unique(
-				[*spec[FRAPPE_KEY]["commands"], *fallback_commands]
-			)
-		_apply_frappe_completion_spec(
-			spec, subcommands, options, value_options, path_options, path_positionals
+	if spec is None:
+		# get_app_groups() isn't available on older frappe versions, so fall back to
+		# spawning one --help subprocess per command, parallelised across each BFS level.
+		return _build_frappe_tree_bfs_spec(bench_path, fallback_commands)
+
+	if FRAPPE_KEY in spec and fallback_commands:
+		spec[FRAPPE_KEY]["commands"] = _unique(
+			[*spec[FRAPPE_KEY]["commands"], *fallback_commands]
 		)
-		return
-
-	# get_app_groups() isn't available on older frappe versions, so fall back to
-	# spawning one --help subprocess per command, parallelised across each BFS level.
-	spec = _build_frappe_tree_bfs_spec(bench_path, fallback_commands)
-	_apply_frappe_completion_spec(
-		spec,
-		subcommands,
-		options,
-		value_options,
-		path_options,
-		path_positionals,
-	)
-
-
-def _apply_frappe_completion_spec(
-	spec, subcommands, options, value_options, path_options, path_positionals
-):
-	for key, entry in spec.items():
-		subcommands[key] = entry["commands"]
-		options[key] = entry["options"]
-		value_options[key] = entry["value_options"]
-		path_options[key] = entry.get("path_options", [])
-		path_positionals[key] = entry.get("path_positionals", [])
+	return spec
 
 
 def _build_frappe_tree_bfs_spec(bench_path, fallback_commands):
@@ -416,73 +369,13 @@ def _ensure_line(path: Path, line: str) -> bool:
 	return True
 
 
-def _collect_command_tree(
-	command: click.Command,
-	path,
-	subcommands,
-	options,
-	value_options,
-	path_options,
-	path_positionals,
-):
-	key = _path_key(path)
-	(
-		options[key],
-		value_options[key],
-		path_options[key],
-		path_positionals[key],
-	) = _command_completion_metadata(command)
-
-	subcommands[key] = _command_child_names(command)
+def _collect_command_tree(command: click.Command, path, commands):
+	commands[_path_key(path)] = {
+		**command_spec(command),
+		"commands": _command_child_names(command),
+	}
 	for name, child in _command_map(command).items():
-		_collect_command_tree(
-			child,
-			(*path, name),
-			subcommands,
-			options,
-			value_options,
-			path_options,
-			path_positionals,
-		)
-
-
-def _command_completion_metadata(command: click.Command):
-	command_options = ["--help"]
-	command_value_options = []
-	command_path_options = []
-
-	for option in _command_options(command):
-		flags = _unique([*option.opts, *option.secondary_opts])
-		command_options.extend(flags)
-		command_value_options.extend(flags if _option_takes_value(option) else [])
-		command_path_options.extend(
-			flags if _option_takes_value(option) and param_expects_path(option) else []
-		)
-
-	return (
-		_unique(command_options),
-		_unique(command_value_options),
-		_unique(command_path_options),
-		_path_positional_indexes(command),
-	)
-
-
-def _command_options(command: click.Command):
-	return (param for param in command.params if isinstance(param, click.Option))
-
-
-def _option_takes_value(option: click.Option) -> bool:
-	return not option.is_flag and option.nargs != 0
-
-
-def _path_positional_indexes(command: click.Command):
-	return [
-		str(index)
-		for index, param in enumerate(
-			param for param in command.params if isinstance(param, click.Argument)
-		)
-		if param_expects_path(param)
-	]
+		_collect_command_tree(child, (*path, name), commands)
 
 
 def _command_child_names(command: click.Command):
@@ -515,16 +408,7 @@ def render_bash_completion(spec: dict) -> str:
 		"# shellcheck shell=bash",
 		*_render_spec_constants(spec),
 		"",
-		_render_case_function("_bench_subcommands_for", spec["subcommands"]),
-		"",
-		_render_case_function("_bench_options_for", spec["options"]),
-		"",
-		_render_case_function("_bench_value_options_for", spec["value_options"]),
-		"",
-		_render_case_function("_bench_path_options_for", spec["path_options"]),
-		"",
-		_render_case_function("_bench_path_positionals_for", spec["path_positionals"]),
-		"",
+		*_render_lookup_functions(spec),
 		_render_bash_runtime(),
 		"",
 		"complete -o nosort -o nospace -F _bench_completion bench",
@@ -538,16 +422,7 @@ def render_zsh_completion(spec: dict) -> str:
 		"",
 		*_render_spec_constants(spec),
 		"",
-		_render_case_function("_bench_subcommands_for", spec["subcommands"]),
-		"",
-		_render_case_function("_bench_options_for", spec["options"]),
-		"",
-		_render_case_function("_bench_value_options_for", spec["value_options"]),
-		"",
-		_render_case_function("_bench_path_options_for", spec["path_options"]),
-		"",
-		_render_case_function("_bench_path_positionals_for", spec["path_positionals"]),
-		"",
+		*_render_lookup_functions(spec),
 		_ZSH_RUNTIME,
 	]
 	return "\n".join(parts) + "\n"
@@ -561,6 +436,14 @@ def _render_spec_constants(spec: dict) -> list[str]:
 		f"_BENCH_FORWARDED_FLAGS={shlex.quote(' '.join(FORWARDED_FLAGS))}",
 		f"_BENCH_FORWARDED_VALUE_OPTIONS={shlex.quote(' '.join(FORWARDED_VALUE_OPTIONS))}",
 	]
+
+
+def _render_lookup_functions(spec: dict) -> list[str]:
+	parts = []
+	for name, field in _LOOKUP_FUNCTIONS.items():
+		values = {key: command[field] for key, command in spec["commands"].items()}
+		parts.extend([_render_case_function(name, values), ""])
+	return parts
 
 
 def _render_case_function(name: str, mapping: dict) -> str:
