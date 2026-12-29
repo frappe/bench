@@ -260,6 +260,12 @@ class TestBenchCompletionGeneration(unittest.TestCase):
 		self.assertTrue(looks_like_path_option("--backup-path"))
 		self.assertFalse(looks_like_path_option("--format"))
 
+	def test_hidden_options_are_not_suggested(self):
+		script = generate_completion("bash", bench_command)
+
+		visible_options = "--help --bash --zsh --path --rc-file --skip-rc --yes -y"
+		self.assertIn(f"completions) printf '%s' '{visible_options}' ;;", script)
+
 	def test_path_name_heuristics(self):
 		self.assertTrue(looks_like_path_name("sql-file-path"))
 		self.assertTrue(looks_like_path_name("ssl-certificate-key"))
@@ -496,7 +502,9 @@ def _create_bench(path: Path, bench_helper: str):
 	(frappe / "__init__.py").touch()
 	(frappe / "utils" / "__init__.py").touch()
 	(frappe / "utils" / "bench_helper.py").write_text(bench_helper)
-	(frappe / "commands.py").touch()
+	(frappe / "commands").mkdir()
+	(frappe / "commands" / "__init__.py").touch()
+	(frappe / "commands" / "extra.py").touch()
 
 	python = (
 		f"env PYTHONPATH={shlex.quote(str(frappe.parent))} {shlex.quote(sys.executable)}"
@@ -681,6 +689,8 @@ class TestFrappeCommandsPerBench(unittest.TestCase):
 		_create_bench(self.root / name, self.bench_helper(command))
 
 	def bench_helper(self, command: str) -> str:
+		# Use names of different length in one test. Python may use stale bytecode for a
+		# file that changes within one second and keeps its size.
 		return FAKE_BENCH_HELPER.replace('"use"', f'"{command}"')
 
 	def run_shell(self, shell: str, steps: str) -> list[str]:
@@ -746,3 +756,34 @@ class TestFrappeCommandsPerBench(unittest.TestCase):
 				output = self.run_shell(shell, "cd a; tab")
 				self.assertEqual(output, ["a:"])
 				self.assertFalse((self.root / "a" / FRAPPE_COMPLETION_FILE).exists())
+
+	def test_commands_are_collected_again_after_a_file_is_deleted(self):
+		for shell in ("bash", "zsh"):
+			with self.subTest(shell=shell):
+				name = f"deleted-{shell}"
+				self.create_bench(name, "command-a")
+				self.run_shell(shell, f"cd {name}; tab")
+
+				frappe = self.root / name / "apps" / "frappe" / "frappe"
+				for path in (*frappe.glob("commands/*.py"), frappe / "commands"):
+					os.utime(path, (0, 0))
+				os.utime(self.root / name / FRAPPE_COMPLETION_FILE, (1000, 1000))
+				helper = frappe / "utils" / "bench_helper.py"
+				helper.write_text(self.bench_helper("command-new"))
+				output = self.run_shell(shell, f"cd {name}; tab")
+				self.assertEqual(output, [f"{name}:command-a"])
+
+				(frappe / "commands" / "extra.py").unlink()
+				output = self.run_shell(shell, f"cd {name}; tab")
+				self.assertEqual(output, [f"{name}:command-new"])
+
+	@unittest.skipIf(os.geteuid() == 0, "root owns /")
+	def test_bench_of_another_user_is_not_loaded(self):
+		called = self.root / "called"
+		_write_executable(
+			self.root / "bin" / "bench", f"sh -c 'touch \"$0\"' {shlex.quote(str(called))}"
+		)
+		for shell in ("bash", "zsh"):
+			with self.subTest(shell=shell):
+				self.run_shell(shell, "_bench_find_root() { echo /; }; tab")
+				self.assertFalse(called.exists())

@@ -150,7 +150,11 @@ def write_frappe_completion(bench_path):
 		"",
 		*_render_lookup_functions("_bench_frappe_", commands, "printf '%s' ''"),
 	]
-	Path(bench_path, FRAPPE_COMPLETION_FILE).write_text("\n".join(parts), encoding="utf-8")
+	completion_file = Path(bench_path, FRAPPE_COMPLETION_FILE)
+	temp_file = completion_file.with_suffix(".tmp")
+	temp_file.write_text("\n".join(parts), encoding="utf-8")
+	# Another shell must never load a file that is only partly written
+	temp_file.replace(completion_file)
 
 
 def _get_frappe_spec_batch(bench_path) -> dict | None:
@@ -504,10 +508,13 @@ _bench_load_frappe_commands() {
 
 	_BENCH_FRAPPE_COMMANDS=""
 	root="$(_bench_find_root)" || return 0
+	# Do not run code from the bench of another user
+	[[ -O "$root" ]] || return 0
 	cache="$root/$_BENCH_FRAPPE_COMPLETION_FILE"
 
 	[[ -f "$cache" ]] || outdated=1
-	for file in "$root"/sites/apps.txt "$root"/apps/*/*/commands.py "$root"/apps/*/*/commands/*.py; do
+	# The folder is newer if one of its files was deleted
+	for file in "$root"/sites/apps.txt "$root"/apps/*/*/commands{,.py,/*.py}; do
 		[[ "$file" -nt "$cache" ]] && outdated=1
 	done
 
@@ -739,10 +746,13 @@ _bench_load_frappe_commands() {
 
 	_BENCH_FRAPPE_COMMANDS=""
 	root=$(_bench_find_root) || return 0
+	# Do not run code from the bench of another user
+	[[ -O $root ]] || return 0
 	cache=$root/$_BENCH_FRAPPE_COMPLETION_FILE
 
 	[[ -f $cache ]] || outdated=1
-	for file in $root/sites/apps.txt $root/apps/*/*/commands.py(N) $root/apps/*/*/commands/*.py(N); do
+	# The folder is newer if one of its files was deleted
+	for file in $root/sites/apps.txt $root/apps/*/*/commands{,.py,/*.py}(N); do
 		[[ $file -nt $cache ]] && outdated=1
 	done
 
