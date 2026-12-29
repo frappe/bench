@@ -332,7 +332,7 @@ To also complete the commands of frappe and the other installed apps, run this o
 bench completions --trust
 ```
 
-This approves the bench: when the commands of an app change, the next Tab runs code from this bench to collect them again. `bench init` approves a new bench for you. To undo this, delete the file of the bench in `~/.config/bench/trusted/`.
+This approves the bench: when the commands of an app change, the next Tab runs code from this bench to collect them again. `bench init` approves a new bench for you. To undo this, delete the file. For a bench in `/home/frappe/frappe-bench`, this is `~/.config/bench/trusted/home/frappe/frappe-bench/completion.sh`.
 
 
 For more in-depth information on commands and their usage, follow [Commands and Usage](https://github.com/frappe/bench/blob/develop/docs/commands_and_usage.md). As for a consolidated list of bench commands, check out [Bench Usage](https://github.com/frappe/bench/blob/develop/docs/bench_usage.md).

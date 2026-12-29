@@ -172,6 +172,9 @@ def cmd_requires_root():
 def change_dir():
 	if os.path.exists("config.json") or "init" in sys.argv:
 		return
+	# "bench completions --trust" must approve the current bench, not the default bench
+	if "completions" in sys.argv:
+		return
 	dir_path_file = "/etc/frappe_bench_dir"
 	if os.path.exists(dir_path_file):
 		with open(dir_path_file) as f:

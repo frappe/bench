@@ -7,11 +7,12 @@ import tempfile
 import unittest
 from contextlib import contextmanager
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import mock_open, patch
 
 import click
 from click.testing import CliRunner
 
+from bench.cli import change_dir
 from bench.commands import bench_command
 from bench.commands.completion_utils import command_spec
 from bench.commands.completions import (
@@ -789,9 +790,41 @@ class TestFrappeCommandsPerBench(unittest.TestCase):
 
 		with patch("bench.utils.system.init", side_effect=init):
 			result = CliRunner().invoke(bench_command, ["init", str(self.root / "new")])
+			self.assertEqual(result.exit_code, 0, result.output)
+			self.assertTab("cd new; tab", ["new:command-a"])
+
+			# The home folder is not writable
+			with patch.dict(os.environ, {"HOME": "/"}):
+				result = CliRunner().invoke(bench_command, ["init", str(self.root / "other")])
+			self.assertEqual(result.exit_code, 0, result.output)
+			self.assertIn("bench completions --trust", result.output)
+
+	def test_bench_drop_removes_the_approval(self):
+		bench_path = self.create_bench("a", "command-a")
+		completion_file = trusted_completion_file(bench_path)
+		self.assertTrue(completion_file.exists())
+
+		with patch("bench.bench.BenchTearDown"):
+			result = CliRunner().invoke(bench_command, ["drop", str(bench_path)])
 
 		self.assertEqual(result.exit_code, 0, result.output)
-		self.assertTab("cd new; tab", ["new:command-a"])
+		self.assertFalse(completion_file.exists())
+
+	def test_similar_paths_do_not_share_an_approval(self):
+		self.assertNotEqual(
+			trusted_completion_file("/work/a/b"), trusted_completion_file("/work/a%b")
+		)
+
+	def test_trust_ignores_the_default_bench_of_the_server(self):
+		with (
+			patch("sys.argv", ["bench", "completions", "--trust"]),
+			patch("bench.cli.os.path.exists", side_effect=lambda path: path != "config.json"),
+			patch("builtins.open", mock_open(read_data="/default-bench")),
+			patch("bench.cli.os.chdir") as chdir,
+		):
+			change_dir()
+
+		chdir.assert_not_called()
 
 	def test_trust_needs_a_bench(self):
 		result = subprocess.run(

@@ -145,8 +145,10 @@ def generate_completion(shell: str, root_command: click.Command) -> str:
 
 
 def trusted_completion_file(bench_path) -> Path:
-	name = str(Path(bench_path).resolve()).replace("/", "%")
-	return Path.home() / TRUSTED_BENCHES_DIR / f"{name}.sh"
+	"""Repeat the path of the bench below the folder, so that each bench has its own file."""
+	return Path(
+		f"{Path.home()}/{TRUSTED_BENCHES_DIR}{Path(bench_path).resolve()}/completion.sh"
+	)
 
 
 def trust_new_bench(bench_path):
@@ -171,7 +173,7 @@ def write_frappe_completion(bench_path):
 	]
 	completion_file = trusted_completion_file(bench_path)
 	completion_file.parent.mkdir(parents=True, exist_ok=True)
-	temp_file = completion_file.with_suffix(".tmp")
+	temp_file = completion_file.with_suffix(f".{os.getpid()}.tmp")
 	temp_file.write_text("\n".join(parts), encoding="utf-8")
 	# Another shell must never load a file that is only partly written
 	temp_file.replace(completion_file)
@@ -529,7 +531,7 @@ _bench_load_frappe_commands() {
 	_BENCH_FRAPPE_COMMANDS=""
 	root="$(_bench_find_root)" || return 0
 	root="$(builtin cd "$root" && builtin pwd -P)"
-	cache="$HOME/$_BENCH_TRUSTED_BENCHES_DIR/${root//\//%}.sh"
+	cache="$HOME/$_BENCH_TRUSTED_BENCHES_DIR$root/completion.sh"
 	[[ -f "$cache" ]] || return 0
 
 	# The folder is newer if one of its files was deleted
@@ -766,7 +768,7 @@ _bench_load_frappe_commands() {
 	_BENCH_FRAPPE_COMMANDS=""
 	root=$(_bench_find_root) || return 0
 	root=$(builtin cd -q $root && builtin pwd -P)
-	cache=$HOME/$_BENCH_TRUSTED_BENCHES_DIR/${root//\//%}.sh
+	cache=$HOME/$_BENCH_TRUSTED_BENCHES_DIR$root/completion.sh
 	[[ -f $cache ]] || return 0
 
 	# The folder is newer if one of its files was deleted
