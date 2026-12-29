@@ -669,6 +669,7 @@ class TestAppAndSiteCompletion(unittest.TestCase):
 		self.assertFalse((self.bench_path / "expanded").exists())
 
 
+@unittest.skipIf(os.geteuid() == 0, "bench does not run as root")
 class TestFrappeCommandsPerBench(unittest.TestCase):
 	"""Press Tab in a shell where the real bench command collects the frappe commands."""
 
@@ -777,7 +778,6 @@ class TestFrappeCommandsPerBench(unittest.TestCase):
 				output = self.run_shell(shell, f"cd {name}; tab")
 				self.assertEqual(output, [f"{name}:command-new"])
 
-	@unittest.skipIf(os.geteuid() == 0, "root owns /")
 	def test_bench_of_another_user_is_not_loaded(self):
 		called = self.root / "called"
 		_write_executable(
