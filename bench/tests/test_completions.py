@@ -1,5 +1,6 @@
 import os
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -495,7 +496,8 @@ class TestAppAndSiteCompletion(unittest.TestCase):
 
 		for folder in ("apps", "sites", "config", "logs", "lib/frappe/utils"):
 			(cls.bench_path / folder).mkdir(parents=True)
-		(cls.bench_path / "sites" / "apps.txt").write_text("\n".join(cls.APPS) + "\n")
+		# Like BenchApps.sync(): no newline after the last app
+		(cls.bench_path / "sites" / "apps.txt").write_text("\n".join(cls.APPS))
 		for site in cls.SITES:
 			(cls.bench_path / "sites" / site).mkdir()
 			(cls.bench_path / "sites" / site / "site_config.json").write_text("{}")
@@ -602,7 +604,6 @@ class TestAppAndSiteCompletion(unittest.TestCase):
 			self.APPS,
 			[
 				"update --apps",
-				"app-cache --remove-app",
 				"build --apps",
 				"new-site new.localhost --install-app",
 			],
@@ -633,6 +634,8 @@ class TestAppAndSiteCompletion(unittest.TestCase):
 				"make-app .",
 				"new-site",
 				"build-studio-app",
+				"setup lets-encrypt --custom-server",
+				"app-cache --remove-app",
 			]
 		)
 
@@ -645,3 +648,12 @@ class TestAppAndSiteCompletion(unittest.TestCase):
 
 	def test_bash_filters_apps_by_prefix(self):
 		self.assertEqual(self.complete("bash", "remove-app", "erp"), ["erpnext"])
+
+	def test_bash_does_not_expand_names(self):
+		site = self.bench_path / "sites" / "$(touch expanded)"
+		site.mkdir()
+		self.addCleanup(shutil.rmtree, site)
+		(site / "site_config.json").write_text("{}")
+
+		self.assertEqual(self.complete("bash", "use", "one"), ["one.localhost"])
+		self.assertFalse((self.bench_path / "expanded").exists())

@@ -502,7 +502,8 @@ _bench_list_apps() {
 	root="$(_bench_find_root)" || return 0
 
 	if [[ -f "$root/sites/apps.txt" ]]; then
-		while IFS= read -r path; do
+		# apps.txt has no newline after the last app
+		while IFS= read -r path || [[ -n "$path" ]]; do
 			[[ -n "$path" ]] || continue
 			printf '%s\n' "$path"
 		done < "$root/sites/apps.txt"
@@ -588,6 +589,9 @@ _bench_collect_completion_state() {
 		((positional_index++))
 	done
 
+	# The current word is the value of an option, not an argument
+	(( skip_next )) && positional_index=-1
+
 	printf '%s|%s' "$ctx" "$positional_index"
 }
 
@@ -599,24 +603,23 @@ _bench_complete_words() {
 	COMPREPLY=( $(compgen -W "$words" -- "$cur") )
 }
 
-_bench_lines_to_words() {
-	local lines="$1"
+# Unlike compgen -W, this does not run shell expansions on the names
+_bench_complete_names() {
+	local cur="$1"
+	local name
 
-	printf '%s' "${lines//$'\n'/ }"
+	compopt +o nospace 2>/dev/null
+	while IFS= read -r name; do
+		[[ "$name" == "$cur"* ]] && COMPREPLY+=("$name")
+	done
 }
 
 _bench_complete_apps() {
-	local apps
-
-	apps="$(_bench_list_apps)"
-	_bench_complete_words "$1" "$(_bench_lines_to_words "$apps")"
+	_bench_complete_names "$1" < <(_bench_list_apps)
 }
 
 _bench_complete_sites() {
-	local sites
-
-	sites="$(_bench_list_sites)"
-	_bench_complete_words "$1" "$(_bench_lines_to_words "$sites")"
+	_bench_complete_names "$1" < <(_bench_list_sites)
 }
 
 _bench_has_position() {
@@ -706,7 +709,8 @@ _bench_list_apps() {
 	root=$(_bench_find_root) || return 0
 
 	if [[ -f $root/sites/apps.txt ]]; then
-		while IFS= read -r line; do
+		# apps.txt has no newline after the last app
+		while IFS= read -r line || [[ -n $line ]]; do
 			[[ -n $line ]] || continue
 			print -r -- $line
 		done < $root/sites/apps.txt
@@ -788,6 +792,9 @@ _bench_collect_completion_state() {
 		(( positional_index++ ))
 	done
 
+	# The current word is the value of an option, not an argument
+	(( skip_next )) && positional_index=-1
+
 	print -r -- $ctx\|$positional_index
 }
 
@@ -831,7 +838,7 @@ _bench() {
 			_bench_complete_sites
 			return $?
 			;;
-		(--app|--apps|--install-app|--remove-app)
+		(--app|--apps|--install-app)
 			_bench_complete_apps
 			return $?
 			;;
@@ -910,7 +917,7 @@ _BASH_RUNTIME_SUFFIX = r"""_bench_completion() {
 			_bench_complete_sites "$cur"
 			return 0
 			;;
-		--app|--apps|--install-app|--remove-app)
+		--app|--apps|--install-app)
 			_bench_complete_apps "$cur"
 			return 0
 			;;
