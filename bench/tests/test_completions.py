@@ -1,6 +1,8 @@
 import os
 import shlex
+import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from contextlib import contextmanager
@@ -443,3 +445,215 @@ class TestBenchCompletionGeneration(unittest.TestCase):
 			self.assertTrue(completion_path.exists())
 			self.assertTrue(rc_path.exists())
 			self.assertIn(_loader_line(completion_path), rc_path.read_text())
+
+
+# Stands in for frappe.utils.bench_helper, so that the real collector can run
+FAKE_BENCH_HELPER = """
+from click import Argument, Command, Group, Option
+
+frappe = Group("frappe", commands=[
+	Command("use", params=[Argument(["site"])]),
+	Command("install-app", params=[Argument(["apps"], nargs=-1)]),
+	Command("migrate-translations", params=[
+		Argument(["source-app"]), Argument(["target-app"])
+	]),
+	Command("build", params=[Option(["--apps"])]),
+	Command("run-ui-tests", params=[
+		Argument(["app"]), Option(["--parallel-site"], multiple=True)
+	]),
+	Command("new-site", params=[
+		Argument(["site"]), Option(["--install-app"], multiple=True)
+	]),
+	Command("make-app", params=[Argument(["destination"]), Argument(["app_name"])]),
+	Command("build-studio-app", params=[Argument(["app_name"])]),
+])
+
+
+def get_app_groups():
+	return {"frappe": frappe}
+"""
+
+
+class TestAppAndSiteCompletion(unittest.TestCase):
+	APPS = ["frappe", "erpnext"]
+	SITES = ["one.localhost", "two.localhost"]
+	FRAPPE_COMMANDS = [
+		"use",
+		"install-app",
+		"migrate-translations",
+		"build",
+		"run-ui-tests",
+		"new-site",
+		"make-app",
+		"build-studio-app",
+	]
+
+	@classmethod
+	def setUpClass(cls):
+		temp_dir = tempfile.TemporaryDirectory()
+		cls.addClassCleanup(temp_dir.cleanup)
+		cls.bench_path = Path(temp_dir.name)
+
+		for folder in ("apps", "sites", "config", "logs", "lib/frappe/utils"):
+			(cls.bench_path / folder).mkdir(parents=True)
+		# Like BenchApps.sync(): no newline after the last app
+		(cls.bench_path / "sites" / "apps.txt").write_text("\n".join(cls.APPS))
+		for site in cls.SITES:
+			(cls.bench_path / "sites" / site).mkdir()
+			(cls.bench_path / "sites" / site / "site_config.json").write_text("{}")
+
+		fake_frappe = cls.bench_path / "lib" / "frappe"
+		(fake_frappe / "__init__.py").touch()
+		(fake_frappe / "utils" / "__init__.py").touch()
+		(fake_frappe / "utils" / "bench_helper.py").write_text(FAKE_BENCH_HELPER)
+
+		with (
+			patch.dict(os.environ, {"PYTHONPATH": str(cls.bench_path / "lib")}),
+			patch(
+				"bench.commands.completions.find_parent_bench",
+				return_value=str(cls.bench_path),
+			),
+			patch("bench.commands.completions.get_env_cmd", return_value=sys.executable),
+			patch(
+				"bench.commands.completions.get_env_frappe_commands",
+				return_value=cls.FRAPPE_COMMANDS,
+			),
+		):
+			cls.scripts = {
+				shell: generate_completion(shell, bench_command, verbose=False)
+				for shell in ("bash", "zsh")
+			}
+
+	def complete(self, shell: str, *words: str) -> list[str]:
+		"""Return the suggestions for the last word."""
+		words = ["bench", *words]
+		quoted_words = " ".join(shlex.quote(word) for word in words)
+		if shell == "bash":
+			command = (
+				f"COMP_WORDS=({quoted_words}); COMP_CWORD={len(words) - 1}; "
+				"_bench_completion; printf '%s\\n' \"${COMPREPLY[@]}\""
+			)
+		else:
+			command = (
+				"_files() { print FILES; }; "
+				'_describe() { print -rl -- "${(@P)4}"; }; '
+				f"words=({quoted_words}); CURRENT={len(words)}; _bench"
+			)
+
+		with _temporary_completion_script(self.scripts[shell], f".{shell}") as script_path:
+			result = subprocess.run(
+				[
+					shell,
+					"-c",
+					f"compdef() {{ :; }}; source {shlex.quote(script_path)} 2>/dev/null; {command}",
+				],
+				capture_output=True,
+				text=True,
+				cwd=self.bench_path,
+			)
+		return result.stdout.split()
+
+	def assertSuggests(self, expected: list[str], commands: list[str]):
+		"""Complete the word after each command."""
+		for shell in ("bash", "zsh"):
+			for command in commands:
+				with self.subTest(shell=shell, command=command):
+					suggestions = self.complete(shell, *command.split(), "")
+					self.assertEqual(suggestions, expected)
+
+	def assertSuggestsNoNames(self, commands: list[str]):
+		names = {*self.APPS, *self.SITES}
+		for shell in ("bash", "zsh"):
+			for command in commands:
+				with self.subTest(shell=shell, command=command):
+					suggestions = self.complete(shell, *command.split(), "")
+					self.assertIn("--help", suggestions)
+					self.assertFalse(names.intersection(suggestions))
+
+	def test_app_arguments(self):
+		self.assertSuggests(
+			self.APPS,
+			[
+				"remove-app",
+				"rm",
+				"exclude-app",
+				"include-app",
+				"remote-reset-url",
+				"migrate-translations",
+				"migrate-translations frappe",
+				"run-ui-tests",
+			],
+		)
+
+	def test_variadic_app_arguments(self):
+		self.assertSuggests(
+			self.APPS,
+			[
+				"install-app",
+				"install-app frappe",
+				"--site one.localhost install-app frappe erpnext",
+				"switch-to-branch develop",
+				"switch-to-branch develop frappe",
+				"setup requirements",
+				"setup requirements --dev frappe",
+			],
+		)
+
+	def test_app_options(self):
+		self.assertSuggests(
+			self.APPS,
+			[
+				"update --apps",
+				"build --apps",
+				"new-site new.localhost --install-app",
+			],
+		)
+
+	def test_site_arguments_and_options(self):
+		self.assertSuggests(
+			self.SITES,
+			[
+				"use",
+				"set-nginx-port",
+				"set-ssl-certificate",
+				"set-ssl-key",
+				"set-url-root",
+				"setup lets-encrypt",
+				"--site",
+				"run-ui-tests frappe --parallel-site",
+			],
+		)
+
+	def test_other_arguments_get_no_app_or_site(self):
+		self.assertSuggestsNoNames(
+			[
+				"switch-to-branch",
+				"set-nginx-port one.localhost",
+				"use one.localhost",
+				"new-app",
+				"make-app .",
+				"new-site",
+				"build-studio-app",
+				"setup lets-encrypt --custom-server",
+				"app-cache --remove-app",
+			]
+		)
+
+	def test_options_complete_at_app_argument(self):
+		for shell in ("bash", "zsh"):
+			with self.subTest(shell=shell):
+				suggestions = self.complete(shell, "remove-app", "--")
+				self.assertIn("--no-backup", suggestions)
+				self.assertNotIn("frappe", suggestions)
+
+	def test_bash_filters_apps_by_prefix(self):
+		self.assertEqual(self.complete("bash", "remove-app", "erp"), ["erpnext"])
+
+	def test_bash_does_not_expand_names(self):
+		site = self.bench_path / "sites" / "$(touch expanded)"
+		site.mkdir()
+		self.addCleanup(shutil.rmtree, site)
+		(site / "site_config.json").write_text("{}")
+
+		self.assertEqual(self.complete("bash", "use", "one"), ["one.localhost"])
+		self.assertFalse((self.bench_path / "expanded").exists())

@@ -5,9 +5,9 @@ from pathlib import Path
 import click
 
 from bench.commands.completion_utils import (
+	command_spec,
 	looks_like_path_name,
 	looks_like_path_option,
-	param_expects_path,
 )
 from bench.utils import find_parent_bench, get_cmd_output, get_env_frappe_commands
 from bench.utils.bench import get_env_cmd
@@ -23,6 +23,17 @@ FORWARDED_VALUE_OPTIONS = ["--site", "-s"]
 # Kept as a separate file so it gets syntax highlighting, linting, and can be
 # run or inspected directly without extracting it from a string constant.
 _FRAPPE_SPEC_COLLECTOR = Path(__file__).parent / "frappe_spec_collector.py"
+
+# Shell lookup function -> key in the spec of each command
+_LOOKUP_FUNCTIONS = {
+	"_bench_subcommands_for": "commands",
+	"_bench_options_for": "options",
+	"_bench_value_options_for": "value_options",
+	"_bench_path_options_for": "path_options",
+	"_bench_path_positionals_for": "path_positionals",
+	"_bench_app_positionals_for": "app_positionals",
+	"_bench_site_positionals_for": "site_positionals",
+}
 
 
 @click.command(
@@ -117,45 +128,16 @@ def generate_completion(
 
 
 def build_completion_spec(root_command: click.Command, verbose: bool = True) -> dict:
-	subcommands = {}
-	options = {}
-	value_options = {}
-	path_options = {}
-	path_positionals = {}
-
-	_collect_command_tree(
-		root_command,
-		(),
-		subcommands,
-		options,
-		value_options,
-		path_options,
-		path_positionals,
-	)
+	commands = {}
+	_collect_command_tree(root_command, (), commands)
 
 	bench_path = find_parent_bench(os.path.abspath("."))
 	frappe_commands = []
 	if bench_path:
 		frappe_commands = _unique(get_env_frappe_commands(bench_path))
-		_collect_frappe_tree(
-			bench_path,
-			subcommands,
-			options,
-			value_options,
-			path_options,
-			path_positionals,
-			frappe_commands,
-			verbose=verbose,
-		)
+		commands.update(_collect_frappe_tree(bench_path, frappe_commands, verbose=verbose))
 
-	return {
-		"subcommands": subcommands,
-		"options": options,
-		"value_options": value_options,
-		"path_options": path_options,
-		"path_positionals": path_positionals,
-		"frappe_commands": frappe_commands,
-	}
+	return {"commands": commands, "frappe_commands": frappe_commands}
 
 
 def _get_frappe_spec_batch(bench_path, verbose: bool = True) -> dict | None:
@@ -183,50 +165,19 @@ def _get_frappe_spec_batch(bench_path, verbose: bool = True) -> dict | None:
 		return None
 
 
-def _collect_frappe_tree(
-	bench_path,
-	subcommands,
-	options,
-	value_options,
-	path_options,
-	path_positionals,
-	fallback_commands,
-	verbose: bool = True,
-):
+def _collect_frappe_tree(bench_path, fallback_commands, verbose: bool = True) -> dict:
 	spec = _get_frappe_spec_batch(bench_path, verbose=verbose)
 
-	if spec is not None:
-		if FRAPPE_KEY in spec and fallback_commands:
-			spec[FRAPPE_KEY]["commands"] = _unique(
-				[*spec[FRAPPE_KEY]["commands"], *fallback_commands]
-			)
-		_apply_frappe_completion_spec(
-			spec, subcommands, options, value_options, path_options, path_positionals
+	if spec is None:
+		# get_app_groups() isn't available on older frappe versions, so fall back to
+		# spawning one --help subprocess per command, parallelised across each BFS level.
+		return _build_frappe_tree_bfs_spec(bench_path, fallback_commands)
+
+	if FRAPPE_KEY in spec and fallback_commands:
+		spec[FRAPPE_KEY]["commands"] = _unique(
+			[*spec[FRAPPE_KEY]["commands"], *fallback_commands]
 		)
-		return
-
-	# get_app_groups() isn't available on older frappe versions, so fall back to
-	# spawning one --help subprocess per command, parallelised across each BFS level.
-	spec = _build_frappe_tree_bfs_spec(bench_path, fallback_commands)
-	_apply_frappe_completion_spec(
-		spec,
-		subcommands,
-		options,
-		value_options,
-		path_options,
-		path_positionals,
-	)
-
-
-def _apply_frappe_completion_spec(
-	spec, subcommands, options, value_options, path_options, path_positionals
-):
-	for key, entry in spec.items():
-		subcommands[key] = entry["commands"]
-		options[key] = entry["options"]
-		value_options[key] = entry["value_options"]
-		path_options[key] = entry.get("path_options", [])
-		path_positionals[key] = entry.get("path_positionals", [])
+	return spec
 
 
 def _build_frappe_tree_bfs_spec(bench_path, fallback_commands):
@@ -305,6 +256,9 @@ def _frappe_spec_entry(parsed, children):
 			[option for option in value_options if looks_like_path_option(option)]
 		),
 		"path_positionals": _unique(parsed["path_positionals"]),
+		# Only the collector finds these. The help text fallback is rarely needed.
+		"app_positionals": [],
+		"site_positionals": [],
 	}
 
 
@@ -416,73 +370,13 @@ def _ensure_line(path: Path, line: str) -> bool:
 	return True
 
 
-def _collect_command_tree(
-	command: click.Command,
-	path,
-	subcommands,
-	options,
-	value_options,
-	path_options,
-	path_positionals,
-):
-	key = _path_key(path)
-	(
-		options[key],
-		value_options[key],
-		path_options[key],
-		path_positionals[key],
-	) = _command_completion_metadata(command)
-
-	subcommands[key] = _command_child_names(command)
+def _collect_command_tree(command: click.Command, path, commands):
+	commands[_path_key(path)] = {
+		**command_spec(command),
+		"commands": _command_child_names(command),
+	}
 	for name, child in _command_map(command).items():
-		_collect_command_tree(
-			child,
-			(*path, name),
-			subcommands,
-			options,
-			value_options,
-			path_options,
-			path_positionals,
-		)
-
-
-def _command_completion_metadata(command: click.Command):
-	command_options = ["--help"]
-	command_value_options = []
-	command_path_options = []
-
-	for option in _command_options(command):
-		flags = _unique([*option.opts, *option.secondary_opts])
-		command_options.extend(flags)
-		command_value_options.extend(flags if _option_takes_value(option) else [])
-		command_path_options.extend(
-			flags if _option_takes_value(option) and param_expects_path(option) else []
-		)
-
-	return (
-		_unique(command_options),
-		_unique(command_value_options),
-		_unique(command_path_options),
-		_path_positional_indexes(command),
-	)
-
-
-def _command_options(command: click.Command):
-	return (param for param in command.params if isinstance(param, click.Option))
-
-
-def _option_takes_value(option: click.Option) -> bool:
-	return not option.is_flag and option.nargs != 0
-
-
-def _path_positional_indexes(command: click.Command):
-	return [
-		str(index)
-		for index, param in enumerate(
-			param for param in command.params if isinstance(param, click.Argument)
-		)
-		if param_expects_path(param)
-	]
+		_collect_command_tree(child, (*path, name), commands)
 
 
 def _command_child_names(command: click.Command):
@@ -515,16 +409,7 @@ def render_bash_completion(spec: dict) -> str:
 		"# shellcheck shell=bash",
 		*_render_spec_constants(spec),
 		"",
-		_render_case_function("_bench_subcommands_for", spec["subcommands"]),
-		"",
-		_render_case_function("_bench_options_for", spec["options"]),
-		"",
-		_render_case_function("_bench_value_options_for", spec["value_options"]),
-		"",
-		_render_case_function("_bench_path_options_for", spec["path_options"]),
-		"",
-		_render_case_function("_bench_path_positionals_for", spec["path_positionals"]),
-		"",
+		*_render_lookup_functions(spec),
 		_render_bash_runtime(),
 		"",
 		"complete -o nosort -o nospace -F _bench_completion bench",
@@ -538,16 +423,7 @@ def render_zsh_completion(spec: dict) -> str:
 		"",
 		*_render_spec_constants(spec),
 		"",
-		_render_case_function("_bench_subcommands_for", spec["subcommands"]),
-		"",
-		_render_case_function("_bench_options_for", spec["options"]),
-		"",
-		_render_case_function("_bench_value_options_for", spec["value_options"]),
-		"",
-		_render_case_function("_bench_path_options_for", spec["path_options"]),
-		"",
-		_render_case_function("_bench_path_positionals_for", spec["path_positionals"]),
-		"",
+		*_render_lookup_functions(spec),
 		_ZSH_RUNTIME,
 	]
 	return "\n".join(parts) + "\n"
@@ -561,6 +437,14 @@ def _render_spec_constants(spec: dict) -> list[str]:
 		f"_BENCH_FORWARDED_FLAGS={shlex.quote(' '.join(FORWARDED_FLAGS))}",
 		f"_BENCH_FORWARDED_VALUE_OPTIONS={shlex.quote(' '.join(FORWARDED_VALUE_OPTIONS))}",
 	]
+
+
+def _render_lookup_functions(spec: dict) -> list[str]:
+	parts = []
+	for name, field in _LOOKUP_FUNCTIONS.items():
+		values = {key: command[field] for key, command in spec["commands"].items()}
+		parts.extend([_render_case_function(name, values), ""])
+	return parts
 
 
 def _render_case_function(name: str, mapping: dict) -> str:
@@ -618,7 +502,8 @@ _bench_list_apps() {
 	root="$(_bench_find_root)" || return 0
 
 	if [[ -f "$root/sites/apps.txt" ]]; then
-		while IFS= read -r path; do
+		# apps.txt has no newline after the last app
+		while IFS= read -r path || [[ -n "$path" ]]; do
 			[[ -n "$path" ]] || continue
 			printf '%s\n' "$path"
 		done < "$root/sites/apps.txt"
@@ -704,6 +589,9 @@ _bench_collect_completion_state() {
 		((positional_index++))
 	done
 
+	# The current word is the value of an option, not an argument
+	(( skip_next )) && positional_index=-1
+
 	printf '%s|%s' "$ctx" "$positional_index"
 }
 
@@ -715,10 +603,35 @@ _bench_complete_words() {
 	COMPREPLY=( $(compgen -W "$words" -- "$cur") )
 }
 
-_bench_lines_to_words() {
-	local lines="$1"
+# Unlike compgen -W, this does not run shell expansions on the names
+_bench_complete_names() {
+	local cur="$1"
+	local name
 
-	printf '%s' "${lines//$'\n'/ }"
+	compopt +o nospace 2>/dev/null
+	while IFS= read -r name; do
+		[[ "$name" == "$cur"* ]] && COMPREPLY+=("$name")
+	done
+}
+
+_bench_complete_apps() {
+	_bench_complete_names "$1" < <(_bench_list_apps)
+}
+
+_bench_complete_sites() {
+	_bench_complete_names "$1" < <(_bench_list_sites)
+}
+
+_bench_has_position() {
+	local index="$1"
+	local position
+
+	for position in $2; do
+		[[ "$position" == "$index" ]] && return 0
+		[[ "$position" == *+ ]] && (( index >= ${position%+} )) && return 0
+	done
+
+	return 1
 }
 
 """
@@ -796,7 +709,8 @@ _bench_list_apps() {
 	root=$(_bench_find_root) || return 0
 
 	if [[ -f $root/sites/apps.txt ]]; then
-		while IFS= read -r line; do
+		# apps.txt has no newline after the last app
+		while IFS= read -r line || [[ -n $line ]]; do
 			[[ -n $line ]] || continue
 			print -r -- $line
 		done < $root/sites/apps.txt
@@ -878,26 +792,54 @@ _bench_collect_completion_state() {
 		(( positional_index++ ))
 	done
 
+	# The current word is the value of an option, not an argument
+	(( skip_next )) && positional_index=-1
+
 	print -r -- $ctx\|$positional_index
+}
+
+_bench_complete_apps() {
+	local -a apps
+
+	apps=(${(@f)"$(_bench_list_apps)"})
+	[[ ${#apps[@]} -gt 0 ]] && _describe -t apps app apps
+}
+
+_bench_complete_sites() {
+	local -a sites
+
+	sites=(${(@f)"$(_bench_list_sites)"})
+	[[ ${#sites[@]} -gt 0 ]] && _describe -t sites site sites
+}
+
+_bench_has_position() {
+	local index=$1
+	shift
+	local position
+
+	for position in "$@"; do
+		[[ $position == $index ]] && return 0
+		[[ $position == *+ ]] && (( index >= ${position%+} )) && return 0
+	done
+
+	return 1
 }
 
 _bench() {
 	local curcontext=$curcontext state
 	local cur prev ctx positional_index
-	local -a state_parts options subcommands path_options path_positionals words_list lines
+	local -a state_parts options subcommands path_options path_positionals words_list
 
 	cur=$words[CURRENT]
 	(( CURRENT > 2 )) && prev=$words[CURRENT-1]
 
 	case $prev in
-		(--site|-s)
-			lines=(${(@f)"$(_bench_list_sites)"})
-			[[ ${#lines[@]} -gt 0 ]] && _describe -t sites site lines
+		(--site|-s|--parallel-site)
+			_bench_complete_sites
 			return $?
 			;;
-		(--app)
-			lines=(${(@f)"$(_bench_list_apps)"})
-			[[ ${#lines[@]} -gt 0 ]] && _describe -t apps app lines
+		(--app|--apps|--install-app)
+			_bench_complete_apps
 			return $?
 			;;
 	esac
@@ -915,6 +857,16 @@ _bench() {
 	path_positionals=(${(z)"$(_bench_path_positionals_for "$ctx")"})
 	if [[ $cur != -* ]] && _bench_has_word $positional_index $path_positionals; then
 		_files
+		return $?
+	fi
+
+	if [[ $cur != -* ]] && _bench_has_position $positional_index ${(z)"$(_bench_app_positionals_for "$ctx")"}; then
+		_bench_complete_apps
+		return $?
+	fi
+
+	if [[ $cur != -* ]] && _bench_has_position $positional_index ${(z)"$(_bench_site_positionals_for "$ctx")"}; then
+		_bench_complete_sites
 		return $?
 	fi
 
@@ -950,7 +902,6 @@ _BASH_RUNTIME_SUFFIX = r"""_bench_completion() {
 	local words
 	local options
 	local subcommands
-	local dynamic_words
 	local path_options
 	local path_positionals
 	local state
@@ -962,16 +913,12 @@ _BASH_RUNTIME_SUFFIX = r"""_bench_completion() {
 	fi
 
 	case "$prev" in
-		--site|-s)
-			dynamic_words="$(_bench_list_sites)"
-			dynamic_words="$(_bench_lines_to_words "$dynamic_words")"
-			_bench_complete_words "$cur" "$dynamic_words"
+		--site|-s|--parallel-site)
+			_bench_complete_sites "$cur"
 			return 0
 			;;
-		--app)
-			dynamic_words="$(_bench_list_apps)"
-			dynamic_words="$(_bench_lines_to_words "$dynamic_words")"
-			_bench_complete_words "$cur" "$dynamic_words"
+		--app|--apps|--install-app)
+			_bench_complete_apps "$cur"
 			return 0
 			;;
 	esac
@@ -989,6 +936,16 @@ _BASH_RUNTIME_SUFFIX = r"""_bench_completion() {
 	path_positionals="$(_bench_path_positionals_for "$ctx")"
 	if [[ "$cur" != -* ]] && _bench_has_word "$positional_index" "$path_positionals"; then
 		_bench_complete_files "$cur"
+		return 0
+	fi
+
+	if [[ "$cur" != -* ]] && _bench_has_position "$positional_index" "$(_bench_app_positionals_for "$ctx")"; then
+		_bench_complete_apps "$cur"
+		return 0
+	fi
+
+	if [[ "$cur" != -* ]] && _bench_has_position "$positional_index" "$(_bench_site_positionals_for "$ctx")"; then
+		_bench_complete_sites "$cur"
 		return 0
 	fi
 
