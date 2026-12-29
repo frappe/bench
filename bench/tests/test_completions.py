@@ -9,16 +9,18 @@ from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
+import click
 from click.testing import CliRunner
 
 from bench.commands import bench_command
+from bench.commands.completion_utils import command_spec
 from bench.commands.completions import (
 	_loader_line,
 	looks_like_path_name,
 	looks_like_path_option,
 	_parse_click_help,
-	FRAPPE_COMPLETION_FILE,
 	generate_completion,
+	trusted_completion_file,
 	write_frappe_completion,
 )
 
@@ -88,6 +90,7 @@ def _mock_frappe_completion(
 			(bench_path / folder).mkdir()
 
 		with (
+			patch.dict(os.environ, {"HOME": bench_dir}),
 			patch(
 				"bench.commands.completions.get_env_frappe_commands",
 				return_value=commands,
@@ -110,7 +113,7 @@ def _generate_frappe_completion(
 	help_by_command: dict[str, str] | None = None,
 ) -> str:
 	with _mock_frappe_completion(commands, help_by_command) as bench_path:
-		return (bench_path / FRAPPE_COMPLETION_FILE).read_text()
+		return trusted_completion_file(bench_path).read_text()
 
 
 @contextmanager
@@ -261,10 +264,11 @@ class TestBenchCompletionGeneration(unittest.TestCase):
 		self.assertFalse(looks_like_path_option("--format"))
 
 	def test_hidden_options_are_not_suggested(self):
-		script = generate_completion("bash", bench_command)
+		options = [click.Option(["--visible"]), click.Option(["--secret"], hidden=True)]
+		spec = command_spec(click.Command("example", params=options))
 
-		visible_options = "--help --bash --zsh --path --rc-file --skip-rc --yes -y"
-		self.assertIn(f"completions) printf '%s' '{visible_options}' ;;", script)
+		self.assertEqual(spec["options"], ["--help", "--visible"])
+		self.assertEqual(spec["value_options"], ["--visible", "--secret"])
 
 	def test_path_name_heuristics(self):
 		self.assertTrue(looks_like_path_name("sql-file-path"))
@@ -529,6 +533,10 @@ class TestAppAndSiteCompletion(unittest.TestCase):
 			(cls.bench_path / "sites" / site).mkdir()
 			(cls.bench_path / "sites" / site / "site_config.json").write_text("{}")
 
+		home = patch.dict(os.environ, {"HOME": temp_dir.name})
+		home.start()
+		cls.addClassCleanup(home.stop)
+
 		write_frappe_completion(cls.bench_path)
 		cls.scripts = {
 			shell: generate_completion(shell, bench_command) for shell in ("bash", "zsh")
@@ -683,11 +691,26 @@ class TestFrappeCommandsPerBench(unittest.TestCase):
 		_write_executable(
 			self.root / "bin" / "bench", f"{python} -c 'from bench.cli import cli; cli()'"
 		)
-		self.create_bench("a", "command-a")
-		self.create_bench("b", "command-b")
 
-	def create_bench(self, name: str, command: str):
-		_create_bench(self.root / name, self.bench_helper(command))
+		env = {
+			"HOME": str(self.root / "home"),
+			"PATH": f"{self.root / 'bin'}:{os.environ['PATH']}",
+		}
+		environment = patch.dict(os.environ, env)
+		environment.start()
+		self.addCleanup(environment.stop)
+
+	def create_bench(self, name: str, command: str, trust: bool = True) -> Path:
+		bench_path = self.root / name
+		_create_bench(bench_path, self.bench_helper(command))
+		if trust:
+			self.trust(bench_path)
+		return bench_path
+
+	def trust(self, bench_path: Path):
+		subprocess.run(
+			["bench", "completions", "--trust"], cwd=bench_path, check=True, capture_output=True
+		)
 
 	def bench_helper(self, command: str) -> str:
 		# Use names of different length in one test. Python may use stale bytecode for a
@@ -719,71 +742,99 @@ class TestFrappeCommandsPerBench(unittest.TestCase):
 				capture_output=True,
 				text=True,
 				cwd=self.root,
-				env={**os.environ, "PATH": f"{self.root / 'bin'}:{os.environ['PATH']}"},
 			)
 		self.assertEqual(result.stderr, "")
 		return result.stdout.splitlines()
 
-	def test_commands_follow_the_current_bench(self):
+	def assertTab(self, steps: str, expected: list[str]):
 		for shell in ("bash", "zsh"):
 			with self.subTest(shell=shell):
-				output = self.run_shell(
-					shell, "cd a; tab; cd ../b/sites; tab; cd ../../a; tab; cd ..; tab"
-				)
-				outside = f"{self.root.name}:"
-				self.assertEqual(output, ["a:command-a", "sites:command-b", "a:command-a", outside])
+				self.assertEqual(self.run_shell(shell, steps), expected)
+
+	def test_commands_follow_the_current_bench(self):
+		self.create_bench("a", "command-a")
+		self.create_bench("b", "command-b")
+
+		self.assertTab(
+			"cd a; tab; cd ../b/sites; tab; cd ../../a; tab; cd ..; tab",
+			["a:command-a", "sites:command-b", "a:command-a", f"{self.root.name}:"],
+		)
+
+	def test_bench_without_approval_runs_no_code(self):
+		bench_path = self.create_bench("a", "command-a", trust=False)
+		called = self.root / "called"
+		touch = f"sh -c 'touch \"$0\"' {shlex.quote(str(called))}"
+		_write_executable(self.root / "bin" / "bench", touch)
+		_write_executable(bench_path / "env" / "bin" / "python", touch)
+
+		self.assertTab("cd a; tab", ["a:"])
+		self.assertFalse(called.exists())
+
+	def test_approval_works_through_symlinks(self):
+		self.create_bench("a", "command-a")
+		(self.root / "link").symlink_to("a")
+		(self.root / "app").mkdir()
+		(self.root / "a" / "apps" / "app").symlink_to(self.root / "app")
+		completion_file = trusted_completion_file(self.root / "a")
+
+		self.assertTab("cd link; tab; cd apps/app; tab", ["link:command-a", "app:command-a"])
+
+		os.utime(completion_file, (0, 0))
+		self.run_shell("bash", "cd link/apps/app; tab")
+		self.assertGreater(completion_file.stat().st_mtime, 0)
+
+	def test_bench_init_approves_the_new_bench(self):
+		def init(path, **kwargs):
+			_create_bench(Path(path), self.bench_helper("command-a"))
+
+		with patch("bench.utils.system.init", side_effect=init):
+			result = CliRunner().invoke(bench_command, ["init", str(self.root / "new")])
+
+		self.assertEqual(result.exit_code, 0, result.output)
+		self.assertTab("cd new; tab", ["new:command-a"])
+
+	def test_trust_needs_a_bench(self):
+		result = subprocess.run(
+			["bench", "completions", "--trust"], cwd=self.root, capture_output=True, text=True
+		)
+
+		self.assertNotEqual(result.returncode, 0)
+		self.assertIn("Run this command in a bench directory", result.stderr)
 
 	def test_commands_are_collected_again_after_a_change(self):
+		bench_path = self.create_bench("a", "command-a")
+		bench_helper = bench_path / "apps" / "frappe" / "frappe" / "utils" / "bench_helper.py"
+		completion_file = trusted_completion_file(bench_path)
+
+		bench_helper.write_text(self.bench_helper("command-new"))
+		self.assertTab("cd a; tab", ["a:command-a"])
+
 		for shell in ("bash", "zsh"):
 			with self.subTest(shell=shell):
-				frappe = self.root / "a" / "apps" / "frappe" / "frappe"
-				bench_helper = frappe / "utils" / "bench_helper.py"
-				cache = self.root / "a" / FRAPPE_COMPLETION_FILE
-
-				bench_helper.write_text(self.bench_helper("command-a"))
-				cache.unlink(missing_ok=True)
-				self.assertEqual(self.run_shell(shell, "cd a; tab"), ["a:command-a"])
-
-				bench_helper.write_text(self.bench_helper("command-new"))
-				self.assertEqual(self.run_shell(shell, "cd a; tab"), ["a:command-a"])
-
-				os.utime(cache, (0, 0))
+				os.utime(completion_file, (0, 0))
 				self.assertEqual(self.run_shell(shell, "cd a; tab"), ["a:command-new"])
-
-	def test_broken_bench_still_completes_bench_commands(self):
-		(self.root / "a" / "env" / "bin" / "python").unlink()
-		for shell in ("bash", "zsh"):
-			with self.subTest(shell=shell):
-				output = self.run_shell(shell, "cd a; tab")
-				self.assertEqual(output, ["a:"])
-				self.assertFalse((self.root / "a" / FRAPPE_COMPLETION_FILE).exists())
+				self.assertGreater(completion_file.stat().st_mtime, 0)
 
 	def test_commands_are_collected_again_after_a_file_is_deleted(self):
 		for shell in ("bash", "zsh"):
 			with self.subTest(shell=shell):
-				name = f"deleted-{shell}"
-				self.create_bench(name, "command-a")
-				self.run_shell(shell, f"cd {name}; tab")
-
-				frappe = self.root / name / "apps" / "frappe" / "frappe"
+				bench_path = self.create_bench(shell, "command-a")
+				frappe = bench_path / "apps" / "frappe" / "frappe"
 				for path in (*frappe.glob("commands/*.py"), frappe / "commands"):
 					os.utime(path, (0, 0))
-				os.utime(self.root / name / FRAPPE_COMPLETION_FILE, (1000, 1000))
-				helper = frappe / "utils" / "bench_helper.py"
-				helper.write_text(self.bench_helper("command-new"))
-				output = self.run_shell(shell, f"cd {name}; tab")
-				self.assertEqual(output, [f"{name}:command-a"])
+				os.utime(trusted_completion_file(bench_path), (1000, 1000))
+				bench_helper = frappe / "utils" / "bench_helper.py"
+				bench_helper.write_text(self.bench_helper("command-new"))
+				output = self.run_shell(shell, f"cd {shell}; tab")
+				self.assertEqual(output, [f"{shell}:command-a"])
 
 				(frappe / "commands" / "extra.py").unlink()
-				output = self.run_shell(shell, f"cd {name}; tab")
-				self.assertEqual(output, [f"{name}:command-new"])
+				output = self.run_shell(shell, f"cd {shell}; tab")
+				self.assertEqual(output, [f"{shell}:command-new"])
 
-	def test_bench_of_another_user_is_not_loaded(self):
-		called = self.root / "called"
-		_write_executable(
-			self.root / "bin" / "bench", f"sh -c 'touch \"$0\"' {shlex.quote(str(called))}"
-		)
-		for shell in ("bash", "zsh"):
-			with self.subTest(shell=shell):
-				self.run_shell(shell, "_bench_find_root() { echo /; }; tab")
-				self.assertFalse(called.exists())
+	def test_broken_bench_keeps_the_last_commands(self):
+		bench_path = self.create_bench("a", "command-a")
+		(bench_path / "env" / "bin" / "python").unlink()
+		os.utime(trusted_completion_file(bench_path), (0, 0))
+
+		self.assertTab("cd a; tab", ["a:command-a"])

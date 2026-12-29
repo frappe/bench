@@ -324,7 +324,15 @@ bench completions --bash
 
 This writes a completion script to `~/.config/bench/` and appends a `source` line to your shell rc file. Re-run it after upgrading bench.
 
-One script works in all your benches. When you press Tab, it reads the names of the apps and sites from the current bench. It also collects the commands of the installed apps and stores them in `config/frappe_completion.sh` in that bench. This takes a moment on the first Tab, and again after the commands of an app change.
+One script works in all your benches. When you press Tab, it reads the names of the apps and sites from the current bench.
+
+To also complete the commands of frappe and the other installed apps, run this once in each bench:
+
+```sh
+bench completions --trust
+```
+
+This approves the bench: when the commands of an app change, the next Tab runs code from this bench to collect them again. `bench init` approves a new bench for you. To undo this, delete the file of the bench in `~/.config/bench/trusted/`.
 
 
 For more in-depth information on commands and their usage, follow [Commands and Usage](https://github.com/frappe/bench/blob/develop/docs/commands_and_usage.md). As for a consolidated list of bench commands, check out [Bench Usage](https://github.com/frappe/bench/blob/develop/docs/bench_usage.md).

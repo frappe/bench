@@ -117,6 +117,10 @@ def init(
 		log(f'Rolling back Bench "{path}"')
 		if os.path.exists(path):
 			shutil.rmtree(path)
+	else:
+		from bench.commands.completions import trust_new_bench
+
+		trust_new_bench(path)
 
 
 @click.command("drop")
