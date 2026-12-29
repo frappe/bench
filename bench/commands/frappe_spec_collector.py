@@ -7,7 +7,8 @@ independently of the JSON output.
 
 stdout: JSON object mapping completion-key strings to
         {"options": [...], "value_options": [...], "path_options": [...],
-         "path_positionals": [...], "commands": [...]}
+         "path_positionals": [...], "app_positionals": [...],
+         "site_positionals": [...], "commands": [...]}
 stderr: one line per command as it is scanned
 exit 1: if the frappe click group cannot be located
 """

@@ -31,6 +31,8 @@ _LOOKUP_FUNCTIONS = {
 	"_bench_value_options_for": "value_options",
 	"_bench_path_options_for": "path_options",
 	"_bench_path_positionals_for": "path_positionals",
+	"_bench_app_positionals_for": "app_positionals",
+	"_bench_site_positionals_for": "site_positionals",
 }
 
 
@@ -133,9 +135,7 @@ def build_completion_spec(root_command: click.Command, verbose: bool = True) -> 
 	frappe_commands = []
 	if bench_path:
 		frappe_commands = _unique(get_env_frappe_commands(bench_path))
-		commands.update(
-			_collect_frappe_tree(bench_path, frappe_commands, verbose=verbose)
-		)
+		commands.update(_collect_frappe_tree(bench_path, frappe_commands, verbose=verbose))
 
 	return {"commands": commands, "frappe_commands": frappe_commands}
 
@@ -165,9 +165,7 @@ def _get_frappe_spec_batch(bench_path, verbose: bool = True) -> dict | None:
 		return None
 
 
-def _collect_frappe_tree(
-	bench_path, fallback_commands, verbose: bool = True
-) -> dict:
+def _collect_frappe_tree(bench_path, fallback_commands, verbose: bool = True) -> dict:
 	spec = _get_frappe_spec_batch(bench_path, verbose=verbose)
 
 	if spec is None:
@@ -258,6 +256,9 @@ def _frappe_spec_entry(parsed, children):
 			[option for option in value_options if looks_like_path_option(option)]
 		),
 		"path_positionals": _unique(parsed["path_positionals"]),
+		# Only the collector finds these. The help text fallback is rarely needed.
+		"app_positionals": [],
+		"site_positionals": [],
 	}
 
 
@@ -604,6 +605,32 @@ _bench_lines_to_words() {
 	printf '%s' "${lines//$'\n'/ }"
 }
 
+_bench_complete_apps() {
+	local apps
+
+	apps="$(_bench_list_apps)"
+	_bench_complete_words "$1" "$(_bench_lines_to_words "$apps")"
+}
+
+_bench_complete_sites() {
+	local sites
+
+	sites="$(_bench_list_sites)"
+	_bench_complete_words "$1" "$(_bench_lines_to_words "$sites")"
+}
+
+_bench_has_position() {
+	local index="$1"
+	local position
+
+	for position in $2; do
+		[[ "$position" == "$index" ]] && return 0
+		[[ "$position" == *+ ]] && (( index >= ${position%+} )) && return 0
+	done
+
+	return 1
+}
+
 """
 
 _BENCH_COMPLETE_FILES_BASH = r"""_bench_expand_tilde() {
@@ -764,23 +791,48 @@ _bench_collect_completion_state() {
 	print -r -- $ctx\|$positional_index
 }
 
+_bench_complete_apps() {
+	local -a apps
+
+	apps=(${(@f)"$(_bench_list_apps)"})
+	[[ ${#apps[@]} -gt 0 ]] && _describe -t apps app apps
+}
+
+_bench_complete_sites() {
+	local -a sites
+
+	sites=(${(@f)"$(_bench_list_sites)"})
+	[[ ${#sites[@]} -gt 0 ]] && _describe -t sites site sites
+}
+
+_bench_has_position() {
+	local index=$1
+	shift
+	local position
+
+	for position in "$@"; do
+		[[ $position == $index ]] && return 0
+		[[ $position == *+ ]] && (( index >= ${position%+} )) && return 0
+	done
+
+	return 1
+}
+
 _bench() {
 	local curcontext=$curcontext state
 	local cur prev ctx positional_index
-	local -a state_parts options subcommands path_options path_positionals words_list lines
+	local -a state_parts options subcommands path_options path_positionals words_list
 
 	cur=$words[CURRENT]
 	(( CURRENT > 2 )) && prev=$words[CURRENT-1]
 
 	case $prev in
-		(--site|-s)
-			lines=(${(@f)"$(_bench_list_sites)"})
-			[[ ${#lines[@]} -gt 0 ]] && _describe -t sites site lines
+		(--site|-s|--parallel-site)
+			_bench_complete_sites
 			return $?
 			;;
-		(--app)
-			lines=(${(@f)"$(_bench_list_apps)"})
-			[[ ${#lines[@]} -gt 0 ]] && _describe -t apps app lines
+		(--app|--apps|--install-app|--remove-app)
+			_bench_complete_apps
 			return $?
 			;;
 	esac
@@ -798,6 +850,16 @@ _bench() {
 	path_positionals=(${(z)"$(_bench_path_positionals_for "$ctx")"})
 	if [[ $cur != -* ]] && _bench_has_word $positional_index $path_positionals; then
 		_files
+		return $?
+	fi
+
+	if [[ $cur != -* ]] && _bench_has_position $positional_index ${(z)"$(_bench_app_positionals_for "$ctx")"}; then
+		_bench_complete_apps
+		return $?
+	fi
+
+	if [[ $cur != -* ]] && _bench_has_position $positional_index ${(z)"$(_bench_site_positionals_for "$ctx")"}; then
+		_bench_complete_sites
 		return $?
 	fi
 
@@ -833,7 +895,6 @@ _BASH_RUNTIME_SUFFIX = r"""_bench_completion() {
 	local words
 	local options
 	local subcommands
-	local dynamic_words
 	local path_options
 	local path_positionals
 	local state
@@ -845,16 +906,12 @@ _BASH_RUNTIME_SUFFIX = r"""_bench_completion() {
 	fi
 
 	case "$prev" in
-		--site|-s)
-			dynamic_words="$(_bench_list_sites)"
-			dynamic_words="$(_bench_lines_to_words "$dynamic_words")"
-			_bench_complete_words "$cur" "$dynamic_words"
+		--site|-s|--parallel-site)
+			_bench_complete_sites "$cur"
 			return 0
 			;;
-		--app)
-			dynamic_words="$(_bench_list_apps)"
-			dynamic_words="$(_bench_lines_to_words "$dynamic_words")"
-			_bench_complete_words "$cur" "$dynamic_words"
+		--app|--apps|--install-app|--remove-app)
+			_bench_complete_apps "$cur"
 			return 0
 			;;
 	esac
@@ -872,6 +929,16 @@ _BASH_RUNTIME_SUFFIX = r"""_bench_completion() {
 	path_positionals="$(_bench_path_positionals_for "$ctx")"
 	if [[ "$cur" != -* ]] && _bench_has_word "$positional_index" "$path_positionals"; then
 		_bench_complete_files "$cur"
+		return 0
+	fi
+
+	if [[ "$cur" != -* ]] && _bench_has_position "$positional_index" "$(_bench_app_positionals_for "$ctx")"; then
+		_bench_complete_apps "$cur"
+		return 0
+	fi
+
+	if [[ "$cur" != -* ]] && _bench_has_position "$positional_index" "$(_bench_site_positionals_for "$ctx")"; then
+		_bench_complete_sites "$cur"
 		return 0
 	fi
 

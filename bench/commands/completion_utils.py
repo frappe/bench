@@ -3,6 +3,13 @@ import click
 
 _PATH_NAME_HINTS = ("path", "file", "certificate", "sql", "clone_from")
 
+_APP_ARGUMENTS = {"app", "apps", "app_name", "source_app", "target_app"}
+_SITE_ARGUMENTS = {"site"}
+
+# Their arguments look like an app or site, but take a new name or a Studio App.
+# A tuple, because bench commands with aliases have an unhashable list as name.
+_COMMANDS_WITHOUT_APP_OR_SITE = ("new-app", "make-app", "new-site", "build-studio-app")
+
 
 def normalize_param_name(name: str) -> str:
 	return name.lower().replace("-", "_")
@@ -61,7 +68,21 @@ def command_spec(command) -> dict:
 			for index, argument in enumerate(arguments)
 			if param_expects_path(argument)
 		],
+		"app_positionals": _positionals_named(_APP_ARGUMENTS, command, arguments),
+		"site_positionals": _positionals_named(_SITE_ARGUMENTS, command, arguments),
 	}
+
+
+def _positionals_named(names, command, arguments):
+	"""Return the matching positions. "1+" stands for position 1 and all later ones."""
+	if command.name in _COMMANDS_WITHOUT_APP_OR_SITE:
+		return []
+
+	return [
+		f"{index}+" if argument.nargs == -1 else str(index)
+		for index, argument in enumerate(arguments)
+		if normalize_param_name(argument.name) in names
+	]
 
 
 def _dedupe(values):
