@@ -1029,6 +1029,11 @@ Here are your choices:
 				)
 				continue
 
+			branch = get_current_branch(app, bench_path=bench_path)
+			if not branch:
+				print(f"Skipping pull for app {app}, since it is pinned to a tag or commit")
+				continue
+
 			if not bench.conf.get("shallow_clone") or not reset:
 				is_shallow = os.path.exists(os.path.join(app_dir, ".git", "shallow"))
 				if is_shallow:
@@ -1036,7 +1041,6 @@ Here are your choices:
 					print(f"Unshallowing {app}{s}")
 					bench.run(f"git fetch {remote} --unshallow", cwd=app_dir)
 
-			branch = get_current_branch(app, bench_path=bench_path)
 			logger.log(f"pulling {app}")
 			if reset:
 				reset_cmd = f"git reset --hard {remote}/{branch}"

@@ -152,3 +152,55 @@ class TestUtils(unittest.TestCase):
 				self.assertRaisesRegex(ValidationError, "needs pnpm"),
 			):
 				get_node_install_command(app_path)
+
+	def test_update_skips_pinned_apps(self):
+		from contextlib import chdir, redirect_stdout
+		from io import StringIO
+		from tempfile import TemporaryDirectory
+		from unittest.mock import patch
+
+		from bench.app import pull_apps
+		from bench.utils.app import get_current_branch, is_version_upgrade
+
+		def git(*args, cwd):
+			config = ["-c", "user.name=Test", "-c", "user.email=test@example.com"]
+			return subprocess.check_output(
+				["git", *config, *args], cwd=cwd, stderr=subprocess.STDOUT, text=True
+			).strip()
+
+		def release(path, version):
+			with open(os.path.join(path, "frappe", "__init__.py"), "w") as f:
+				f.write(f'__version__ = "{version}"\n')
+			git("add", ".", cwd=path)
+			git("commit", "-m", version, cwd=path)
+
+		with TemporaryDirectory() as temp_dir, chdir(temp_dir):
+			os.makedirs("remote/frappe")
+			git("init", "-b", "develop", cwd="remote")
+			release("remote", "15.0.0")
+			git("tag", "v15.0.0", cwd="remote")
+
+			os.makedirs("bench/apps")
+			os.makedirs("bench/sites")
+			for app in ("frappe", "pinned"):
+				git("clone", "-o", "upstream", "../../remote", app, cwd="bench/apps")
+			git("checkout", "v15.0.0", cwd="bench/apps/pinned")
+			release("remote", "16.0.0")
+
+			with chdir("bench"):
+				pinned_commit = git("rev-parse", "HEAD", cwd="apps/pinned")
+				latest_commit = git("rev-parse", "HEAD", cwd="../remote")
+
+				self.assertEqual(get_current_branch("frappe"), "develop")
+				self.assertEqual(is_version_upgrade(), (True, 15, 16))
+
+				for reset in (False, True):
+					with patch("bench.app.logger"), redirect_stdout(StringIO()) as output:
+						pull_apps(apps=["pinned", "frappe"], reset=reset)
+					self.assertIn("Skipping pull for app pinned", output.getvalue())
+					self.assertEqual(git("rev-parse", "HEAD", cwd="apps/pinned"), pinned_commit)
+					self.assertEqual(git("rev-parse", "HEAD", cwd="apps/frappe"), latest_commit)
+
+				git("checkout", "v15.0.0", cwd="apps/frappe")
+				self.assertFalse(get_current_branch("frappe"))
+				self.assertEqual(is_version_upgrade(), (False, 15, 15))
