@@ -98,7 +98,7 @@ class Bench(Base, Validator):
 		return [
 			path
 			for path in os.listdir(os.path.join(self.name, "sites"))
-			if os.path.exists(os.path.join("sites", path, "site_config.json"))
+			if os.path.exists(os.path.join(self.name, "sites", path, "site_config.json"))
 		]
 
 	@property

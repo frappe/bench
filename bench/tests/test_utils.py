@@ -1,12 +1,18 @@
 import os
 import shutil
 import subprocess
+import tempfile
 import unittest
+from unittest.mock import Mock, patch
+
+from click.testing import CliRunner
+from crontab import CronTab
 
 from bench.app import App
 from bench.bench import Bench
-from bench.exceptions import InvalidRemoteException
-from bench.utils import is_valid_frappe_branch
+from bench.commands import bench_command
+from bench.exceptions import InvalidRemoteException, ValidationError
+from bench.utils import is_valid_frappe_branch, paths_in_bench
 
 
 class TestUtils(unittest.TestCase):
@@ -152,3 +158,49 @@ class TestUtils(unittest.TestCase):
 				self.assertRaisesRegex(ValidationError, "needs pnpm"),
 			):
 				get_node_install_command(app_path)
+
+
+class TestDrop(unittest.TestCase):
+	def setUp(self):
+		temp_dir = tempfile.TemporaryDirectory()
+		self.addCleanup(temp_dir.cleanup)
+		self.bench_path = os.path.join(temp_dir.name, "test-bench")
+		for folder in paths_in_bench:
+			os.makedirs(os.path.join(self.bench_path, folder))
+
+		# Never touch the crontab of the user who runs the tests
+		self.crontab_file = os.path.join(temp_dir.name, "crontab")
+		open(self.crontab_file, "w").close()
+		crontab_module = Mock(CronTab=lambda user: CronTab(tabfile=self.crontab_file))
+		crontab = patch.dict("sys.modules", crontab=crontab_module)
+		crontab.start()
+		self.addCleanup(crontab.stop)
+
+		# The bench command replaces Logger.log in the same way
+		log = patch("logging.Logger.log", lambda self, message: None)
+		log.start()
+		self.addCleanup(log.stop)
+
+	def test_drop_keeps_a_bench_with_sites(self):
+		site_path = os.path.join(self.bench_path, "sites", "one.localhost")
+		os.makedirs(site_path)
+		with open(os.path.join(site_path, "site_config.json"), "w") as f:
+			f.write("{}")
+
+		# The current folder is not the bench
+		result = CliRunner().invoke(bench_command, ["drop", self.bench_path])
+
+		self.assertIsInstance(result.exception, ValidationError)
+		self.assertTrue(os.path.exists(site_path))
+
+	def test_drop_removes_the_bench_and_its_backup_job(self):
+		Bench(self.bench_path).setup.backups()
+		with open(self.crontab_file) as f:
+			self.assertIn(self.bench_path, f.read())
+
+		result = CliRunner().invoke(bench_command, ["drop", self.bench_path])
+
+		self.assertEqual(result.exit_code, 0, result.output)
+		self.assertFalse(os.path.exists(self.bench_path))
+		with open(self.crontab_file) as f:
+			self.assertNotIn(self.bench_path, f.read())
