@@ -542,6 +542,7 @@ def remove_backups_crontab(bench_path="."):
 	job_command = f"{backup_command} >> {logfile} 2>&1"
 
 	system_crontab.remove_all(command=job_command)
+	system_crontab.write()
 
 
 def set_mariadb_host(host, bench_path="."):
