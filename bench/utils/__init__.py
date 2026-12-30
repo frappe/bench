@@ -24,6 +24,7 @@ from bench.exceptions import (
 	CommandFailedError,
 	InvalidRemoteException,
 )
+from bench.utils.redact import redact_command
 
 logger = logging.getLogger(PROJECT_NAME)
 paths_in_app = ("hooks.py", "modules.txt", "patches.txt")
@@ -175,17 +176,20 @@ def exec_cmd(cmd, cwd=".", env=None, _raise=True):
 	if env:
 		env.update(os.environ.copy())
 
-	click.secho(f"$ {cmd}", fg="bright_black")
+	redacted_cmd = redact_command(cmd)
+	click.secho(f"$ {redacted_cmd}", fg="bright_black")
 
 	cwd_info = f"cd {cwd} && " if cwd != "." else ""
-	cmd_log = f"{cwd_info}{cmd}"
+	cmd_log = f"{cwd_info}{redacted_cmd}"
 	logger.debug(cmd_log)
 	spl_cmd = split(cmd)
 	return_code = subprocess.call(spl_cmd, cwd=cwd, universal_newlines=True, env=env)
 	if return_code:
 		logger.warning(f"{cmd_log} executed with exit code {return_code}")
 		if _raise:
-			raise CommandFailedError(cmd) from subprocess.CalledProcessError(return_code, cmd)
+			raise CommandFailedError(redacted_cmd) from subprocess.CalledProcessError(
+				return_code, redacted_cmd
+			)
 	return return_code
 
 

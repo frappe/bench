@@ -28,6 +28,7 @@ from bench.utils import (
 	get_cmd_from_sysargv,
 )
 from bench.utils.bench import get_env_cmd
+from bench.utils.redact import redact_secrets
 from importlib.util import find_spec
 
 
@@ -67,7 +68,7 @@ def cli():
 	global from_command_line, bench_config, is_envvar_warn_set, verbose
 
 	from_command_line = True
-	command = " ".join(sys.argv)
+	command = " ".join(redact_secrets(sys.argv))
 	argv = set(sys.argv)
 	is_envvar_warn_set = not (os.environ.get("BENCH_DEVELOPER") or os.environ.get("CI"))
 	is_cli_command = len(sys.argv) > 1 and not argv.intersection({"src", "--version"})
