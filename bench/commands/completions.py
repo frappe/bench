@@ -24,15 +24,20 @@ FORWARDED_VALUE_OPTIONS = ["--site", "-s"]
 # run or inspected directly without extracting it from a string constant.
 _FRAPPE_SPEC_COLLECTOR = Path(__file__).parent / "frappe_spec_collector.py"
 
-# Shell lookup function -> key in the spec of each command
+# Each bench has its own frappe commands. The completion script loads them from
+# a file in this folder and updates the file if it is outdated. To do so, it runs
+# code from the bench. A bench has a file only after the user has approved the bench.
+TRUSTED_BENCHES_DIR = ".config/bench/trusted"
+
+# Name of the shell lookup function -> key in the spec of each command
 _LOOKUP_FUNCTIONS = {
-	"_bench_subcommands_for": "commands",
-	"_bench_options_for": "options",
-	"_bench_value_options_for": "value_options",
-	"_bench_path_options_for": "path_options",
-	"_bench_path_positionals_for": "path_positionals",
-	"_bench_app_positionals_for": "app_positionals",
-	"_bench_site_positionals_for": "site_positionals",
+	"subcommands_for": "commands",
+	"options_for": "options",
+	"value_options_for": "value_options",
+	"path_options_for": "path_options",
+	"path_positionals_for": "path_positionals",
+	"app_positionals_for": "app_positionals",
+	"site_positionals_for": "site_positionals",
 }
 
 
@@ -63,8 +68,21 @@ _LOOKUP_FUNCTIONS = {
 	is_flag=True,
 	help="Skip the rc-file confirmation (useful in scripts or dotfile setups).",
 )
-def completions(shell, path, rc_file, skip_rc, yes):
+@click.option(
+	"--trust",
+	is_flag=True,
+	help="Complete the frappe commands of this bench. Tab can then run code from it.",
+)
+def completions(shell, path, rc_file, skip_rc, yes, trust):
 	from bench.commands import bench_command
+
+	if trust:
+		bench_path = find_parent_bench(os.path.abspath("."))
+		if not bench_path:
+			raise click.UsageError("Run this command in a bench directory.")
+		write_frappe_completion(bench_path)
+		click.echo(f"Tab now completes the frappe commands of {bench_path}")
+		return
 
 	interactive = not any([shell, path, rc_file, skip_rc, yes])
 
@@ -85,10 +103,10 @@ def completions(shell, path, rc_file, skip_rc, yes):
 			rc_file = Path(rc_response).expanduser() if rc_response else None
 
 	path.parent.mkdir(parents=True, exist_ok=True)
-	path.write_text(
-		generate_completion(shell, bench_command, verbose=interactive), encoding="utf-8"
-	)
+	path.write_text(generate_completion(shell, bench_command), encoding="utf-8")
 	click.echo(f"Wrote completion script to {path}")
+	click.echo("Run this once in each bench to complete its frappe commands:")
+	click.echo("  bench completions --trust")
 
 	if skip_rc:
 		click.echo(f"Source it manually with: source {shlex.quote(str(path))}")
@@ -116,46 +134,64 @@ def completions(shell, path, rc_file, skip_rc, yes):
 	click.echo("Open a new shell or source your rc file to activate completions.")
 
 
-def generate_completion(
-	shell: str, root_command: click.Command, verbose: bool = True
-) -> str:
-	spec = build_completion_spec(root_command, verbose=verbose)
-
-	if shell == "bash":
-		return render_bash_completion(spec)
-
-	return render_zsh_completion(spec)
-
-
-def build_completion_spec(root_command: click.Command, verbose: bool = True) -> dict:
+def generate_completion(shell: str, root_command: click.Command) -> str:
 	commands = {}
 	_collect_command_tree(root_command, (), commands)
 
-	bench_path = find_parent_bench(os.path.abspath("."))
-	frappe_commands = []
-	if bench_path:
-		frappe_commands = _unique(get_env_frappe_commands(bench_path))
-		commands.update(_collect_frappe_tree(bench_path, frappe_commands, verbose=verbose))
+	if shell == "bash":
+		return render_bash_completion(commands)
 
-	return {"commands": commands, "frappe_commands": frappe_commands}
+	return render_zsh_completion(commands)
 
 
-def _get_frappe_spec_batch(bench_path, verbose: bool = True) -> dict | None:
+def trusted_completion_file(bench_path) -> Path:
+	"""Repeat the path of the bench below the folder, so that each bench has its own file."""
+	return Path(
+		f"{Path.home()}/{TRUSTED_BENCHES_DIR}{Path(bench_path).resolve()}/completion.sh"
+	)
+
+
+def trust_new_bench(bench_path):
+	"""Approve a bench without its commands. The first Tab collects them."""
+	completion_file = trusted_completion_file(bench_path)
+	completion_file.parent.mkdir(parents=True, exist_ok=True)
+	completion_file.touch()
+	os.utime(completion_file, (0, 0))
+
+
+def write_frappe_completion(bench_path):
+	"""Write the frappe commands of a bench. The file works in bash and zsh."""
+	frappe_commands = _unique(get_env_frappe_commands(bench_path))
+	if not frappe_commands:
+		raise click.ClickException(f"Could not get the frappe commands of {bench_path}")
+
+	commands = _collect_frappe_tree(bench_path, frappe_commands)
+	parts = [
+		f"_BENCH_FRAPPE_COMMANDS={shlex.quote(' '.join(frappe_commands))}",
+		"",
+		*_render_lookup_functions("_bench_frappe_", commands, "printf '%s' ''"),
+	]
+	completion_file = trusted_completion_file(bench_path)
+	completion_file.parent.mkdir(parents=True, exist_ok=True)
+	temp_file = completion_file.with_suffix(f".{os.getpid()}.tmp")
+	temp_file.write_text("\n".join(parts), encoding="utf-8")
+	# Another shell must never load a file that is only partly written
+	temp_file.replace(completion_file)
+
+
+def _get_frappe_spec_batch(bench_path) -> dict | None:
 	import json
 	import subprocess
 
 	python = get_env_cmd("python", bench_path=bench_path)
 	sites_path = os.path.join(bench_path, "sites")
 
-	if verbose:
-		click.echo("Collecting frappe completion data...", err=True)
-
 	try:
 		proc = subprocess.run(
 			[python, str(_FRAPPE_SPEC_COLLECTOR)],
 			cwd=sites_path,
 			stdout=subprocess.PIPE,
-			stderr=None if verbose else subprocess.DEVNULL,
+			stderr=subprocess.DEVNULL,
 			text=True,
 		)
 		if proc.returncode != 0 or not proc.stdout.strip():
@@ -165,8 +201,8 @@ def _get_frappe_spec_batch(bench_path, verbose: bool = True) -> dict | None:
 		return None
 
 
-def _collect_frappe_tree(bench_path, fallback_commands, verbose: bool = True) -> dict:
-	spec = _get_frappe_spec_batch(bench_path, verbose=verbose)
+def _collect_frappe_tree(bench_path, fallback_commands) -> dict:
+	spec = _get_frappe_spec_batch(bench_path)
 
 	if spec is None:
 		# get_app_groups() isn't available on older frappe versions, so fall back to
@@ -404,12 +440,12 @@ def _unique(values):
 	return list(dict.fromkeys(value for value in values if value))
 
 
-def render_bash_completion(spec: dict) -> str:
+def render_bash_completion(commands: dict) -> str:
 	parts = [
 		"# shellcheck shell=bash",
-		*_render_spec_constants(spec),
+		*_render_constants(),
 		"",
-		*_render_lookup_functions(spec),
+		*_render_bench_lookup_functions(commands),
 		_render_bash_runtime(),
 		"",
 		"complete -o nosort -o nospace -F _bench_completion bench",
@@ -417,44 +453,49 @@ def render_bash_completion(spec: dict) -> str:
 	return "\n".join(parts) + "\n"
 
 
-def render_zsh_completion(spec: dict) -> str:
+def render_zsh_completion(commands: dict) -> str:
 	parts = [
 		"#compdef bench",
 		"",
-		*_render_spec_constants(spec),
+		*_render_constants(),
 		"",
-		*_render_lookup_functions(spec),
+		*_render_bench_lookup_functions(commands),
 		_ZSH_RUNTIME,
 	]
 	return "\n".join(parts) + "\n"
 
 
-def _render_spec_constants(spec: dict) -> list[str]:
+def _render_constants() -> list[str]:
 	return [
 		f"_BENCH_ROOT_KEY={shlex.quote(ROOT_KEY)}",
 		f"_BENCH_FRAPPE_KEY={shlex.quote(FRAPPE_KEY)}",
-		f"_BENCH_FRAPPE_COMMANDS={shlex.quote(' '.join(spec['frappe_commands']))}",
+		f"_BENCH_TRUSTED_BENCHES_DIR={shlex.quote(TRUSTED_BENCHES_DIR)}",
 		f"_BENCH_FORWARDED_FLAGS={shlex.quote(' '.join(FORWARDED_FLAGS))}",
 		f"_BENCH_FORWARDED_VALUE_OPTIONS={shlex.quote(' '.join(FORWARDED_VALUE_OPTIONS))}",
 	]
 
 
-def _render_lookup_functions(spec: dict) -> list[str]:
+def _render_bench_lookup_functions(commands: dict) -> list[str]:
+	return _render_lookup_functions("_bench_", commands, '_bench_frappe_{name} "$1"')
+
+
+def _render_lookup_functions(prefix: str, commands: dict, default: str) -> list[str]:
 	parts = []
 	for name, field in _LOOKUP_FUNCTIONS.items():
-		values = {key: command[field] for key, command in spec["commands"].items()}
-		parts.extend([_render_case_function(name, values), ""])
+		values = {key: command[field] for key, command in commands.items()}
+		function = _render_case_function(prefix + name, values, default.format(name=name))
+		parts.extend([function, ""])
 	return parts
 
 
-def _render_case_function(name: str, mapping: dict) -> str:
+def _render_case_function(name: str, mapping: dict, default: str) -> str:
 	lines = [f"{name}() {{", '\tcase "$1" in']
 
 	for key, values in mapping.items():
 		joined = " ".join(values)
 		lines.append(f"\t\t{shlex.quote(key)}) printf '%s' {shlex.quote(joined)} ;;")
 
-	lines.extend(["\t\t*) printf '%s' '' ;;", "\tesac", "}"])
+	lines.extend([f"\t\t*) {default} ;;", "\tesac", "}"])
 	return "\n".join(lines)
 
 
@@ -477,6 +518,32 @@ _BASH_RUNTIME_PREFIX = r"""_bench_find_root() {
 	done
 
 	return 1
+}
+
+# Load the frappe commands of the current bench, if the user has approved it.
+# Collect them first, if a file that defines commands is newer than the last result.
+_bench_load_frappe_commands() {
+	local root
+	local cache
+	local file
+	local outdated=0
+
+	_BENCH_FRAPPE_COMMANDS=""
+	root="$(_bench_find_root)" || return 0
+	root="$(builtin cd "$root" && builtin pwd -P)"
+	cache="$HOME/$_BENCH_TRUSTED_BENCHES_DIR$root/completion.sh"
+	[[ -f "$cache" ]] || return 0
+
+	# The folder is newer if one of its files was deleted
+	for file in "$root"/sites/apps.txt "$root"/apps/*/*/commands{,.py,/*.py}; do
+		[[ "$file" -nt "$cache" ]] && outdated=1
+	done
+
+	if (( outdated )); then
+		(builtin cd "$root" && command bench completions --trust) </dev/null >/dev/null 2>&1
+	fi
+
+	source "$cache"
 }
 
 _bench_list_sites() {
@@ -692,6 +759,30 @@ _ZSH_RUNTIME = r"""_bench_find_root() {
 	return 1
 }
 
+# Load the frappe commands of the current bench, if the user has approved it.
+# Collect them first, if a file that defines commands is newer than the last result.
+_bench_load_frappe_commands() {
+	local root cache file
+	local outdated=0
+
+	_BENCH_FRAPPE_COMMANDS=""
+	root=$(_bench_find_root) || return 0
+	root=$(builtin cd -q $root && builtin pwd -P)
+	cache=$HOME/$_BENCH_TRUSTED_BENCHES_DIR$root/completion.sh
+	[[ -f $cache ]] || return 0
+
+	# The folder is newer if one of its files was deleted
+	for file in $root/sites/apps.txt $root/apps/*/*/commands{,.py,/*.py}(N); do
+		[[ $file -nt $cache ]] && outdated=1
+	done
+
+	if (( outdated )); then
+		(builtin cd -q $root && command bench completions --trust) </dev/null >/dev/null 2>&1
+	fi
+
+	source $cache
+}
+
 _bench_list_sites() {
 	local root site_config site
 
@@ -844,6 +935,7 @@ _bench() {
 			;;
 	esac
 
+	_bench_load_frappe_commands
 	state_parts=("${(@s:|:)$(_bench_collect_completion_state)}")
 	ctx=$state_parts[1]
 	positional_index=$state_parts[2]
@@ -923,6 +1015,7 @@ _BASH_RUNTIME_SUFFIX = r"""_bench_completion() {
 			;;
 	esac
 
+	_bench_load_frappe_commands
 	state="$(_bench_collect_completion_state)"
 	ctx="${state%|*}"
 	positional_index="${state##*|}"

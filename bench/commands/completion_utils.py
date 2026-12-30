@@ -50,7 +50,8 @@ def command_spec(command) -> dict:
 			continue
 
 		flags = [*param.opts, *param.secondary_opts]
-		options.extend(flags)
+		if not param.hidden:
+			options.extend(flags)
 		if param.is_flag or param.nargs == 0:
 			continue
 

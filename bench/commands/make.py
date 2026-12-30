@@ -117,12 +117,21 @@ def init(
 		log(f'Rolling back Bench "{path}"')
 		if os.path.exists(path):
 			shutil.rmtree(path)
+	else:
+		from bench.commands.completions import trust_new_bench
+
+		try:
+			trust_new_bench(path)
+		except OSError:
+			# For example "sudo -u frappe bench init" with the home folder of another user
+			log("To complete frappe commands, run: bench completions --trust", level=3)
 
 
 @click.command("drop")
 @click.argument("path")
 def drop(path):
 	from bench.bench import Bench
+	from bench.commands.completions import trusted_completion_file
 	from bench.exceptions import BenchNotFoundError, ValidationError
 
 	bench = Bench(path)
@@ -133,6 +142,8 @@ def drop(path):
 	if bench.sites:
 		raise ValidationError("Cannot remove non-empty bench directory")
 
+	# A new bench at the same path must not inherit the approval
+	trusted_completion_file(path).unlink(missing_ok=True)
 	bench.drop()
 
 	print("Bench dropped")

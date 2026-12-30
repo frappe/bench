@@ -128,7 +128,9 @@ def cli():
 		bench_command()
 
 	if cmd_from_sys in bench_command.commands:
-		with execute_cmd(check_for_update=is_cli_command, command=command, logger=logger):
+		# The completion script runs this command on Tab. Do not wait for PyPI there.
+		check_for_update = is_cli_command and cmd_from_sys != "completions"
+		with execute_cmd(check_for_update=check_for_update, command=command, logger=logger):
 			bench_command()
 
 	if in_bench:
@@ -169,6 +171,9 @@ def cmd_requires_root():
 
 def change_dir():
 	if os.path.exists("config.json") or "init" in sys.argv:
+		return
+	# "bench completions --trust" must approve the current bench, not the default bench
+	if "completions" in sys.argv:
 		return
 	dir_path_file = "/etc/frappe_bench_dir"
 	if os.path.exists(dir_path_file):

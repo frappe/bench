@@ -7,17 +7,22 @@ import tempfile
 import unittest
 from contextlib import contextmanager
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import mock_open, patch
 
+import click
 from click.testing import CliRunner
 
+from bench.cli import change_dir
 from bench.commands import bench_command
+from bench.commands.completion_utils import command_spec
 from bench.commands.completions import (
 	_loader_line,
 	looks_like_path_name,
 	looks_like_path_option,
 	_parse_click_help,
 	generate_completion,
+	trusted_completion_file,
+	write_frappe_completion,
 )
 
 
@@ -82,16 +87,14 @@ def _mock_frappe_completion(
 ):
 	with tempfile.TemporaryDirectory() as bench_dir:
 		bench_path = Path(bench_dir)
-		(bench_path / "sites").mkdir()
+		for folder in ("apps", "sites", "config", "logs"):
+			(bench_path / folder).mkdir()
 
 		with (
+			patch.dict(os.environ, {"HOME": bench_dir}),
 			patch(
 				"bench.commands.completions.get_env_frappe_commands",
 				return_value=commands,
-			),
-			patch(
-				"bench.commands.completions.find_parent_bench",
-				return_value=bench_dir,
 			),
 			patch("bench.commands.completions.get_env_cmd", return_value="python"),
 			patch(
@@ -102,16 +105,16 @@ def _mock_frappe_completion(
 				side_effect=_fake_frappe_help(commands, help_by_command),
 			),
 		):
+			write_frappe_completion(bench_path)
 			yield bench_path
 
 
 def _generate_frappe_completion(
-	shell: str,
 	commands: list[str],
 	help_by_command: dict[str, str] | None = None,
 ) -> str:
-	with _mock_frappe_completion(commands, help_by_command):
-		return generate_completion(shell, bench_command)
+	with _mock_frappe_completion(commands, help_by_command) as bench_path:
+		return trusted_completion_file(bench_path).read_text()
 
 
 @contextmanager
@@ -172,7 +175,6 @@ class TestBenchCompletionGeneration(unittest.TestCase):
 
 	def test_generation_embeds_current_frappe_commands(self):
 		script = _generate_frappe_completion(
-			"bash",
 			["migrate", "list-apps", "migrate"],
 			{
 				"migrate": _frappe_command_help(
@@ -262,6 +264,13 @@ class TestBenchCompletionGeneration(unittest.TestCase):
 		self.assertTrue(looks_like_path_option("--backup-path"))
 		self.assertFalse(looks_like_path_option("--format"))
 
+	def test_hidden_options_are_not_suggested(self):
+		options = [click.Option(["--visible"]), click.Option(["--secret"], hidden=True)]
+		spec = command_spec(click.Command("example", params=options))
+
+		self.assertEqual(spec["options"], ["--help", "--visible"])
+		self.assertEqual(spec["value_options"], ["--visible", "--secret"])
+
 	def test_path_name_heuristics(self):
 		self.assertTrue(looks_like_path_name("sql-file-path"))
 		self.assertTrue(looks_like_path_name("ssl-certificate-key"))
@@ -270,7 +279,6 @@ class TestBenchCompletionGeneration(unittest.TestCase):
 
 	def test_frappe_restore_path_completion_via_help_fallback(self):
 		script = _generate_frappe_completion(
-			"bash",
 			["restore", "backup"],
 			{
 				"restore": _frappe_command_help(
@@ -291,7 +299,7 @@ class TestBenchCompletionGeneration(unittest.TestCase):
 		self.assertIn("--backup-path", script)
 
 	def test_runtime_resolves_frappe_subcommand_context(self):
-		with _mock_frappe_completion(["restore"]):
+		with _mock_frappe_completion(["restore"]) as bench_dir:
 			script = generate_completion("bash", bench_command)
 
 			self.assertIn(
@@ -302,7 +310,8 @@ class TestBenchCompletionGeneration(unittest.TestCase):
 			result = _run_bash_completion_script(
 				script,
 				"COMP_WORDS=(bench restore ''); COMP_CWORD=2; "
-				"_bench_collect_completion_state",
+				"_bench_load_frappe_commands; _bench_collect_completion_state",
+				cwd=bench_dir,
 			)
 
 		self.assertEqual(result.stdout.strip(), "__frappe__ restore|0")
@@ -372,20 +381,24 @@ class TestBenchCompletionGeneration(unittest.TestCase):
 		self.assertIn("~/downloads/backup.sql.gz", result.stdout.splitlines())
 
 	def test_zsh_runtime_resolves_frappe_subcommand_context(self):
-		script = _generate_frappe_completion("zsh", ["restore"])
+		script = generate_completion("zsh", bench_command)
 
-		with _temporary_completion_script(script, ".zsh") as script_path:
+		with (
+			_mock_frappe_completion(["restore"]) as bench_dir,
+			_temporary_completion_script(script, ".zsh") as script_path,
+		):
 			result = subprocess.run(
 				[
 					"zsh",
 					"-c",
 					f"source {shlex.quote(script_path)}; "
 					"words=(bench restore); CURRENT=3; "
-					"_bench_collect_completion_state",
+					"_bench_load_frappe_commands; _bench_collect_completion_state",
 				],
 				check=True,
 				capture_output=True,
 				text=True,
+				cwd=bench_dir,
 			)
 
 		self.assertEqual(result.stdout.strip(), "__frappe__ restore|0")
@@ -449,6 +462,7 @@ class TestBenchCompletionGeneration(unittest.TestCase):
 
 # Stands in for frappe.utils.bench_helper, so that the real collector can run
 FAKE_BENCH_HELPER = """
+import json
 from click import Argument, Command, Group, Option
 
 frappe = Group("frappe", commands=[
@@ -471,58 +485,63 @@ frappe = Group("frappe", commands=[
 
 def get_app_groups():
 	return {"frappe": frappe}
+
+
+if __name__ == "__main__":
+	print(json.dumps(list(frappe.commands)))
 """
+
+
+def _write_executable(path: Path, command: str):
+	path.parent.mkdir(parents=True, exist_ok=True)
+	path.write_text(f'#!/bin/sh\nexec {command} "$@"\n')
+	path.chmod(0o755)
+
+
+def _create_bench(path: Path, bench_helper: str):
+	"""Create a bench with a fake frappe that is importable by env/bin/python."""
+	for folder in ("sites", "config/pids", "logs", "apps/frappe/frappe/utils"):
+		(path / folder).mkdir(parents=True)
+
+	frappe = path / "apps" / "frappe" / "frappe"
+	(frappe / "__init__.py").touch()
+	(frappe / "utils" / "__init__.py").touch()
+	(frappe / "utils" / "bench_helper.py").write_text(bench_helper)
+	(frappe / "commands").mkdir()
+	(frappe / "commands" / "__init__.py").touch()
+	(frappe / "commands" / "extra.py").touch()
+
+	python = (
+		f"env PYTHONPATH={shlex.quote(str(frappe.parent))} {shlex.quote(sys.executable)}"
+	)
+	_write_executable(path / "env" / "bin" / "python", python)
 
 
 class TestAppAndSiteCompletion(unittest.TestCase):
 	APPS = ["frappe", "erpnext"]
 	SITES = ["one.localhost", "two.localhost"]
-	FRAPPE_COMMANDS = [
-		"use",
-		"install-app",
-		"migrate-translations",
-		"build",
-		"run-ui-tests",
-		"new-site",
-		"make-app",
-		"build-studio-app",
-	]
 
 	@classmethod
 	def setUpClass(cls):
 		temp_dir = tempfile.TemporaryDirectory()
 		cls.addClassCleanup(temp_dir.cleanup)
-		cls.bench_path = Path(temp_dir.name)
+		cls.bench_path = Path(temp_dir.name).resolve()
 
-		for folder in ("apps", "sites", "config", "logs", "lib/frappe/utils"):
-			(cls.bench_path / folder).mkdir(parents=True)
+		_create_bench(cls.bench_path, FAKE_BENCH_HELPER)
 		# Like BenchApps.sync(): no newline after the last app
 		(cls.bench_path / "sites" / "apps.txt").write_text("\n".join(cls.APPS))
 		for site in cls.SITES:
 			(cls.bench_path / "sites" / site).mkdir()
 			(cls.bench_path / "sites" / site / "site_config.json").write_text("{}")
 
-		fake_frappe = cls.bench_path / "lib" / "frappe"
-		(fake_frappe / "__init__.py").touch()
-		(fake_frappe / "utils" / "__init__.py").touch()
-		(fake_frappe / "utils" / "bench_helper.py").write_text(FAKE_BENCH_HELPER)
+		home = patch.dict(os.environ, {"HOME": temp_dir.name})
+		home.start()
+		cls.addClassCleanup(home.stop)
 
-		with (
-			patch.dict(os.environ, {"PYTHONPATH": str(cls.bench_path / "lib")}),
-			patch(
-				"bench.commands.completions.find_parent_bench",
-				return_value=str(cls.bench_path),
-			),
-			patch("bench.commands.completions.get_env_cmd", return_value=sys.executable),
-			patch(
-				"bench.commands.completions.get_env_frappe_commands",
-				return_value=cls.FRAPPE_COMMANDS,
-			),
-		):
-			cls.scripts = {
-				shell: generate_completion(shell, bench_command, verbose=False)
-				for shell in ("bash", "zsh")
-			}
+		write_frappe_completion(cls.bench_path)
+		cls.scripts = {
+			shell: generate_completion(shell, bench_command) for shell in ("bash", "zsh")
+		}
 
 	def complete(self, shell: str, *words: str) -> list[str]:
 		"""Return the suggestions for the last word."""
@@ -657,3 +676,198 @@ class TestAppAndSiteCompletion(unittest.TestCase):
 
 		self.assertEqual(self.complete("bash", "use", "one"), ["one.localhost"])
 		self.assertFalse((self.bench_path / "expanded").exists())
+
+
+@unittest.skipIf(os.geteuid() == 0, "bench does not run as root")
+class TestFrappeCommandsPerBench(unittest.TestCase):
+	"""Press Tab in a shell where the real bench command collects the frappe commands."""
+
+	def setUp(self):
+		temp_dir = tempfile.TemporaryDirectory()
+		self.addCleanup(temp_dir.cleanup)
+		self.root = Path(temp_dir.name).resolve()
+
+		source = Path(__file__).parents[2]
+		python = f"env PYTHONPATH={shlex.quote(str(source))} {shlex.quote(sys.executable)}"
+		_write_executable(
+			self.root / "bin" / "bench", f"{python} -c 'from bench.cli import cli; cli()'"
+		)
+
+		env = {
+			"HOME": str(self.root / "home"),
+			"PATH": f"{self.root / 'bin'}:{os.environ['PATH']}",
+		}
+		environment = patch.dict(os.environ, env)
+		environment.start()
+		self.addCleanup(environment.stop)
+
+	def create_bench(self, name: str, command: str, trust: bool = True) -> Path:
+		bench_path = self.root / name
+		_create_bench(bench_path, self.bench_helper(command))
+		if trust:
+			self.trust(bench_path)
+		return bench_path
+
+	def trust(self, bench_path: Path):
+		subprocess.run(
+			["bench", "completions", "--trust"], cwd=bench_path, check=True, capture_output=True
+		)
+
+	def bench_helper(self, command: str) -> str:
+		# Use names of different length in one test. Python may use stale bytecode for a
+		# file that changes within one second and keeps its size.
+		return FAKE_BENCH_HELPER.replace('"use"', f'"{command}"')
+
+	def run_shell(self, shell: str, steps: str) -> list[str]:
+		"""Run steps in one session. "tab" prints the commands that start with "command"."""
+		script = generate_completion(shell, bench_command)
+		if shell == "bash":
+			tab = (
+				"COMP_WORDS=(bench command); COMP_CWORD=1; _bench_completion; "
+				'echo "$(basename "$PWD"):${COMPREPLY[*]}"'
+			)
+		else:
+			tab = (
+				'_describe() { print "${PWD:t}:${(@M)${(@P)4}:#command*}"; }; '
+				"words=(bench command); CURRENT=2; _bench"
+			)
+
+		with _temporary_completion_script(script, f".{shell}") as script_path:
+			result = subprocess.run(
+				[
+					shell,
+					"-c",
+					f"compdef() {{ :; }}; source {shlex.quote(script_path)} 2>/dev/null; "
+					f"tab() {{ {tab}; }}; {steps}",
+				],
+				capture_output=True,
+				text=True,
+				cwd=self.root,
+			)
+		self.assertEqual(result.stderr, "")
+		return result.stdout.splitlines()
+
+	def assertTab(self, steps: str, expected: list[str]):
+		for shell in ("bash", "zsh"):
+			with self.subTest(shell=shell):
+				self.assertEqual(self.run_shell(shell, steps), expected)
+
+	def test_commands_follow_the_current_bench(self):
+		self.create_bench("a", "command-a")
+		self.create_bench("b", "command-b")
+
+		self.assertTab(
+			"cd a; tab; cd ../b/sites; tab; cd ../../a; tab; cd ..; tab",
+			["a:command-a", "sites:command-b", "a:command-a", f"{self.root.name}:"],
+		)
+
+	def test_bench_without_approval_runs_no_code(self):
+		bench_path = self.create_bench("a", "command-a", trust=False)
+		called = self.root / "called"
+		touch = f"sh -c 'touch \"$0\"' {shlex.quote(str(called))}"
+		_write_executable(self.root / "bin" / "bench", touch)
+		_write_executable(bench_path / "env" / "bin" / "python", touch)
+
+		self.assertTab("cd a; tab", ["a:"])
+		self.assertFalse(called.exists())
+
+	def test_approval_works_through_symlinks(self):
+		self.create_bench("a", "command-a")
+		(self.root / "link").symlink_to("a")
+		(self.root / "app").mkdir()
+		(self.root / "a" / "apps" / "app").symlink_to(self.root / "app")
+		completion_file = trusted_completion_file(self.root / "a")
+
+		self.assertTab("cd link; tab; cd apps/app; tab", ["link:command-a", "app:command-a"])
+
+		os.utime(completion_file, (0, 0))
+		self.run_shell("bash", "cd link/apps/app; tab")
+		self.assertGreater(completion_file.stat().st_mtime, 0)
+
+	def test_bench_init_approves_the_new_bench(self):
+		def init(path, **kwargs):
+			_create_bench(Path(path), self.bench_helper("command-a"))
+
+		with patch("bench.utils.system.init", side_effect=init):
+			result = CliRunner().invoke(bench_command, ["init", str(self.root / "new")])
+			self.assertEqual(result.exit_code, 0, result.output)
+			self.assertTab("cd new; tab", ["new:command-a"])
+
+			# The home folder is not writable
+			with patch.dict(os.environ, {"HOME": "/"}):
+				result = CliRunner().invoke(bench_command, ["init", str(self.root / "other")])
+			self.assertEqual(result.exit_code, 0, result.output)
+			self.assertIn("bench completions --trust", result.output)
+
+	def test_bench_drop_removes_the_approval(self):
+		bench_path = self.create_bench("a", "command-a")
+		completion_file = trusted_completion_file(bench_path)
+		self.assertTrue(completion_file.exists())
+
+		with patch("bench.bench.BenchTearDown"):
+			result = CliRunner().invoke(bench_command, ["drop", str(bench_path)])
+
+		self.assertEqual(result.exit_code, 0, result.output)
+		self.assertFalse(completion_file.exists())
+
+	def test_similar_paths_do_not_share_an_approval(self):
+		self.assertNotEqual(
+			trusted_completion_file("/work/a/b"), trusted_completion_file("/work/a%b")
+		)
+
+	def test_trust_ignores_the_default_bench_of_the_server(self):
+		with (
+			patch("sys.argv", ["bench", "completions", "--trust"]),
+			patch("bench.cli.os.path.exists", side_effect=lambda path: path != "config.json"),
+			patch("builtins.open", mock_open(read_data="/default-bench")),
+			patch("bench.cli.os.chdir") as chdir,
+		):
+			change_dir()
+
+		chdir.assert_not_called()
+
+	def test_trust_needs_a_bench(self):
+		result = subprocess.run(
+			["bench", "completions", "--trust"], cwd=self.root, capture_output=True, text=True
+		)
+
+		self.assertNotEqual(result.returncode, 0)
+		self.assertIn("Run this command in a bench directory", result.stderr)
+
+	def test_commands_are_collected_again_after_a_change(self):
+		bench_path = self.create_bench("a", "command-a")
+		bench_helper = bench_path / "apps" / "frappe" / "frappe" / "utils" / "bench_helper.py"
+		completion_file = trusted_completion_file(bench_path)
+
+		bench_helper.write_text(self.bench_helper("command-new"))
+		self.assertTab("cd a; tab", ["a:command-a"])
+
+		for shell in ("bash", "zsh"):
+			with self.subTest(shell=shell):
+				os.utime(completion_file, (0, 0))
+				self.assertEqual(self.run_shell(shell, "cd a; tab"), ["a:command-new"])
+				self.assertGreater(completion_file.stat().st_mtime, 0)
+
+	def test_commands_are_collected_again_after_a_file_is_deleted(self):
+		for shell in ("bash", "zsh"):
+			with self.subTest(shell=shell):
+				bench_path = self.create_bench(shell, "command-a")
+				frappe = bench_path / "apps" / "frappe" / "frappe"
+				for path in (*frappe.glob("commands/*.py"), frappe / "commands"):
+					os.utime(path, (0, 0))
+				os.utime(trusted_completion_file(bench_path), (1000, 1000))
+				bench_helper = frappe / "utils" / "bench_helper.py"
+				bench_helper.write_text(self.bench_helper("command-new"))
+				output = self.run_shell(shell, f"cd {shell}; tab")
+				self.assertEqual(output, [f"{shell}:command-a"])
+
+				(frappe / "commands" / "extra.py").unlink()
+				output = self.run_shell(shell, f"cd {shell}; tab")
+				self.assertEqual(output, [f"{shell}:command-new"])
+
+	def test_broken_bench_keeps_the_last_commands(self):
+		bench_path = self.create_bench("a", "command-a")
+		(bench_path / "env" / "bin" / "python").unlink()
+		os.utime(trusted_completion_file(bench_path), (0, 0))
+
+		self.assertTab("cd a; tab", ["a:command-a"])
